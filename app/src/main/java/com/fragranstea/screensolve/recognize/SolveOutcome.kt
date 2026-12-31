@@ -20,6 +20,12 @@ enum class SolveError {
     /** 读超时（开深度思考时可能较久） */
     TIMEOUT,
 
+    /** 离线 OCR 没能识别题目 */
+    OCR_EMPTY,
+
+    /** 识题准备期间切换到了纯文字模式 */
+    CHANNEL_CHANGED,
+
     /** 服务端返回成功但没有内容 */
     EMPTY_RESPONSE,
 

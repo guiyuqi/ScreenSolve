@@ -1,5 +1,6 @@
 package com.fragranstea.screensolve.util
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
@@ -10,6 +11,8 @@ import android.text.SpannableStringBuilder
 import android.text.style.ReplacementSpan
 import android.util.Log
 import android.widget.TextView
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withTranslation
 import io.noties.markwon.Markwon
 import ru.noties.jlatexmath.JLatexMathDrawable
 
@@ -68,18 +71,11 @@ object MathTextRenderer {
         buildMath(latex, textSizePx, color, 0)
 
     /** 把公式 Drawable 画成位图（供 ImageView 在横滑容器里显示）。 */
-    /** 公式渲染失败时的可读兜底文本：去掉命令反斜杠与花括号，至少不显示成乱码 */
-    fun readableFallback(latex: String): String = latex
-        .replace(Regex("\\\\[a-zA-Z]+"), "")   // \pmod 之类命令名直接丢掉
-        .replace(Regex("[{}]"), "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-
-    fun toBitmap(drawable: Drawable): android.graphics.Bitmap {
+    fun toBitmap(drawable: Drawable): Bitmap {
         val w = drawable.intrinsicWidth.coerceAtLeast(1)
         val h = drawable.intrinsicHeight.coerceAtLeast(1)
-        val bitmap = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(bitmap)
+        val bitmap = createBitmap(w, h)
+        val canvas = Canvas(bitmap)
         drawable.setBounds(0, 0, w, h)
         drawable.draw(canvas)
         return bitmap
@@ -133,29 +129,21 @@ object MathTextRenderer {
         // - 行内公式宽过整行的 BLOCK_RATIO：也让它独占一行，否则 Android 会把它顶出控件右边界裁掉
         // - 独占一行时用 markdown 硬换行（行尾两个空格）而不是分段，
         //   否则紧跟的"，/。"会被顶成独立段落，中间出现一大块空白
-        val latexes = ArrayList<String>()
-        val drawables = ArrayList<Drawable?>()
+        val matches = mathMatches(raw)
+        val drawables = ArrayList<Drawable?>(matches.size)
         val builder = StringBuilder()
         var cursor = 0
 
-        for (match in MATH.findAll(raw)) {
-            builder.append(raw, cursor, match.range.first)
-
-            val latex = (1..4)
-                .map { match.groupValues[it] }
-                .firstOrNull { it.isNotEmpty() }
-                .orEmpty()
-                .trim()
-            val drawable = buildMath(latex, textSizePx, color, maxWidthPx)
-            latexes.add(latex)
+        for (match in matches) {
+            builder.append(raw, cursor, match.start)
+            val drawable = buildMath(match.latex, textSizePx, color, maxWidthPx)
             drawables.add(drawable)
 
-            val explicitBlock = match.value.startsWith("$$") || match.value.startsWith("\\[")
             val wideInline = maxWidthPx > 0 && (drawable?.intrinsicWidth ?: 0) > maxWidthPx * BLOCK_RATIO
-            var next = match.range.last + 1
+            var next = match.end
 
             when {
-                explicitBlock -> builder.append("\n\n$PLACEHOLDER\n\n")
+                match.isBlockDelimiter -> builder.append("\n\n$PLACEHOLDER\n\n")
                 wideInline -> {
                     // 公式占满一整行了，紧跟的纯标点（，。、；：）挤不下会掉到下一行单独成行，
                     // 视觉上非常难看，这里直接并进公式行一起处理掉（不再单独渲染）
@@ -179,7 +167,7 @@ object MathTextRenderer {
         // 但底层文字还在 —— 用可读字符串会在无障碍朗读、uiautomator 里露出 "@@MATH0@@"。
         // 占位符按出现顺序对应之前的公式列表，所以顺序取下标即可。
         var searchFrom = 0
-        latexes.forEachIndexed { index, latex ->
+        matches.forEachIndexed { index, match ->
             val start = out.indexOf(PLACEHOLDER, searchFrom)
             if (start < 0) return@forEachIndexed
             searchFrom = start + 1
@@ -188,8 +176,8 @@ object MathTextRenderer {
             // 编译期没问题，Android 运行时直接 NoSuchMethodError（踩过一次）。
             val drawable = drawables[index]
             if (drawable == null) {
-                if (verboseLogging) Log.w(TAG, "降级为文本: [$latex]")
-                out.replace(start, start + 1, readableFallback(latex))   // 画不出来就给可读文本
+                // 命令和花括号属于公式语义，删掉后分式 \frac{1}{2} 会变成 12。
+                out.replace(start, start + 1, match.latex)
             } else {
                 out.setSpan(
                     BaselineMathSpan(drawable),
@@ -224,7 +212,6 @@ object MathTextRenderer {
     private val TEXTSTYLE = Regex("\\\\(?:text|textrm|textit|operatorname)\\s*\\{([^{}]*)\\}")
 
     private fun sanitize(latex: String): String {
-        val before = latex
         var out = latex.replace(BAD_D_COMMAND) { m -> "d" + m.groupValues[1] }
         // \pmod{m} / \pmod m → \ (\mathrm{mod}\ m)
         out = out.replace(PMOD_BRACED) { m -> "\\ (\\mathrm{mod}\\ " + m.groupValues[1] + ")" }
@@ -235,9 +222,6 @@ object MathTextRenderer {
         out = out.replace("\\bmod", "\\mathrm{mod}")
         out = out.replace("\\dfrac", "\\frac").replace("\\tfrac", "\\frac")
         out = out.replace("\\displaystyle", "").replace("\\limits", "")
-        if (verboseLogging && out != before) {
-            Log.i(TAG, "sanitize 改写: [$before] -> [$out]")
-        }
         return out
     }
 
@@ -284,11 +268,10 @@ object MathTextRenderer {
             val width = drawable.intrinsicWidth
             val height = drawable.intrinsicHeight
             if (width <= 0 || height <= 0) return
-            canvas.save()
-            canvas.translate(x, (baseline - height).toFloat())
-            drawable.setBounds(0, 0, width, height)
-            drawable.draw(canvas)
-            canvas.restore()
+            canvas.withTranslation(x, (baseline - height).toFloat()) {
+                drawable.setBounds(0, 0, width, height)
+                drawable.draw(this)
+            }
         }
     }
 
@@ -301,11 +284,7 @@ object MathTextRenderer {
         FittedDrawable(inner, maxWidthPx)
     } catch (t: Throwable) {
         if (verboseLogging) {
-            Log.w(
-                TAG,
-                "公式渲染失败: 原因=${t.javaClass.simpleName}: ${t.message}\n" +
-                    "  原始=[$latex]\n  改写后=[${sanitize(latex)}]",
-            )
+            Log.w(TAG, "公式渲染失败，保留源码: ${t.javaClass.simpleName}")
         }
         null
     }
@@ -353,12 +332,11 @@ object MathTextRenderer {
 
             // 实际缩放比按"最终排版宽度"算，兼容系统给 bounds 和没给 bounds 两种情况
             val drawScale = width.toFloat() / inner.intrinsicWidth
-            canvas.save()
-            canvas.translate(box.left.toFloat(), box.top.toFloat())
-            canvas.scale(drawScale, drawScale)
-            inner.setBounds(0, 0, inner.intrinsicWidth, inner.intrinsicHeight)
-            inner.draw(canvas)
-            canvas.restore()
+            canvas.withTranslation(box.left.toFloat(), box.top.toFloat()) {
+                scale(drawScale, drawScale)
+                inner.setBounds(0, 0, inner.intrinsicWidth, inner.intrinsicHeight)
+                inner.draw(this)
+            }
         }
 
         override fun setAlpha(alpha: Int) {

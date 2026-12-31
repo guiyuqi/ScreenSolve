@@ -1,20 +1,27 @@
 # 交接文档（HANDOVER）
 
 > 面向"下一个接手的人/会话"。读完这份就能无缝继续，不必回翻聊天记录。
-> 最后更新：v1.1.3（悬浮球双样式 / 选区悬浮窗 / 拍照模式 / 外观三档 / 图片旋转 / 相机补光）。
+> 当前版本 v1.1.4。历史追问的通道恢复规则见 §5。
 
 ---
 
+## v1.1.4（versionCode 15）
+
+- [GitHub Release](https://github.com/guiyuqi/ScreenSolve/releases/tag/v1.1.4) · [更新说明与两个 APK 的 SHA-256](RELEASE_NOTES_v1.1.4.md)
+- 修复 OCR 题从历史续聊时误发裁剪图的问题。旧记录没有识题通道，统一以文字续聊。切换到 lite 后保留原 OCR 选择。
+- lite 和 full 各通过 14 项 JVM 测试。两版 Debug Lint 均为 0 个错误、8 个警告。两版正式包均已核验签名。
+- 荣耀手机上的独立测试包使用合成题图和模拟回答，验证了端侧 OCR、历史续聊、重试和 full 切换到 lite。未调用付费接口。
+
 ## 0. 发布状态（1.1.3）
 
-**1.1.3：长公式改横向滑动（已真机验证，待发布）**
+**1.1.3：长公式改横向滑动（已真机验证，已发布）**
 
 真机验证（lite，HONOR DIO-AN00 / Android 12）：
 - 长公式**保持字号、可横向滑动**，滚动条观感正常；短公式排版与气泡收缩行为未受影响 ✅
 - 日志确认横滑生效：`宽=1908/1134/977 > 阈值=636` 的三条长公式都单独成块
 - LaTeX 命令兜底生效：`\pmod{9}` → `(\mathrm{mod}\ 9)`，`136 ≡ 1 (mod 9)` 正常显示
 - 设备已切回**正式签名 release 包**（`flags` 无 `DEBUGGABLE`，渲染日志 0 条）✅
-- `v1.1.3` tag 已对齐最终提交（当前 HEAD）
+- `v1.1.3` tag 已对齐该版最终提交
 - **已发布**：<https://github.com/guiyuqi/ScreenSolve/releases/tag/v1.1.3>
   lite `sha256=8f38b8d4…dfdec` / full `sha256=cf3190a3…f65df7350`，与 GitHub 记录一致；
   实际下载 lite 包校验一致（http=200, 2,298,112 B）
@@ -132,7 +139,7 @@ MIT（`LICENSE`，Copyright (c) 2026 guiyuqi）。第三方依赖各自许可，
 **用户偏好（重要）**
 - 体积要小、启动要快 → 已拆 lite/full 双版本，默认 lite（release **2.28 MB**，含 CameraX）
 - 答案要**严格 LaTeX + 端上渲染**，参考 latexlive.com 的效果
-- 历史记录**连题目图一起存本地**（不上传）
+- 历史记录**连裁剪图一起存本地**。OCR 题和未知通道的旧题追问都只发文字。
 - 提问界面希望都在**悬浮卡片**里完成（不要在多个页面间跳）
 - 尽量**单题单查**：多题同屏会分散模型注意力、降低质量
 
@@ -149,7 +156,7 @@ MIT（`LICENSE`，Copyright (c) 2026 guiyuqi）。第三方依赖各自许可，
 | M4-A 双通道 | ✅ lite（视觉直传）/ full（+ ML Kit 离线 OCR） |
 | M4-B 流式 | ✅ SSE，`reasoning_content` 实时显示（正文 JSON 收完再渲染） |
 | M4-C 历史 | ✅ 最近 10 条 + 本地题目图 |
-| **M5 多轮追问** | ⬜ **下一步就做这个**（方案见 §5） |
+| **M5 多轮追问** | ✅ 卡片和历史会话均支持（见 §5） |
 
 ---
 
@@ -166,10 +173,11 @@ app/src/main/java/com/fragranstea/screensolve/
 │  ├─ SettingsStore.kt        channel(VISION/OCR) / source(SCREEN/CAMERA) / bubbleStyle / themeMode / deep_thinking / custom_prompt
 │  ├─ HistoryStore.kt         最近 10 条 + filesDir/history/<id>.jpg + 追问 turns
 │  └─ BubblePositionStore.kt  悬浮球位置记忆
-├─ network/DeepSeekClient.kt  HttpURLConnection；chatCompletion + chatCompletionStream(SSE)
+├─ network/DeepSeekClient.kt  HttpURLConnection + chatCompletionStream(SSE)
 ├─ recognize/
 │  ├─ PromptBuilder.kt        系统提示词（视觉版 / OCR 版），骨架不可被用户覆盖
-│  ├─ SolveEngine.kt          拼 messages → 流式调用 → 解析
+│  ├─ SolveEngine.kt          发起流式调用 → 解析 → 成功后提交问答
+│  ├─ SolveSession.kt         恢复首轮输入、控制图片发送和上下文长度
 │  ├─ AnswerParser.kt         JSON 解析（容错：剥 markdown 包裹、失败降级纯文本）
 │  ├─ SolveOutcome.kt         SolveError 枚举 + Answer 数据类
 │  └─ OcrRecognizer.kt        **只在 src/full 与 src/lite 各一份**（同名同签名）
@@ -182,7 +190,7 @@ app/src/main/java/com/fragranstea/screensolve/
 │  ├─ region/RegionSelectOverlay.kt    **选区悬浮窗**（不启动 Activity，故无转场、不离开用户页面）
 │  ├─ region/PhotoCaptureActivity.kt   拍照模式取景页（CameraX 自建相机 + 手电开关，照片只进内存）
 │  ├─ history/HistoryActivity.kt       历史列表（点条目进会话视图）
-│  ├─ history/ConversationActivity.kt  **会话视图**：看图 + 读答案 + 接着追问（重建 vision 会话）
+│  ├─ history/ConversationActivity.kt  **会话视图**：看图 + 读答案 + 接着追问（按通道恢复会话）
 │  ├─ settings/SettingsActivity.kt     Key / 通道 / 识题来源 / 悬浮球样式 / 外观 / 深度思考 / 提示词
 │  └─ main/MainActivity.kt             权限引导 + 总开关 + 会话状态 + 入口
 ├─ ScreenSolveApp.kt          Application：把「跟随系统/白天/夜间」落到 AppCompatDelegate
@@ -235,56 +243,13 @@ app/src/main/java/com/fragranstea/screensolve/
 
 ---
 
-## 5. M5：多轮追问（设计方案留档，已实现）
+## 5. 多轮追问与图片发送（v1.1.4）
 
-### 5.1 目标
-在**同一个答案卡片**里继续提问，模型能带着"首轮题目图 + 已得答案"的上下文回答。
-历史记录点击后也进入同一个"会话视图"（复用同一套 UI），从那里可以看图、追问。
-
-### 5.2 数据模型（建议）
-```kotlin
-// 会话消息，按顺序保存即可直接序列化成 API 的 messages 数组
-sealed interface Turn {
-    data class System(val text: String) : Turn
-    data class UserText(val text: String) : Turn
-    data class UserImage(val jpeg: ByteArray, val text: String) : Turn
-    data class Assistant(val json: String) : Turn   // 原样回传模型输出的 JSON 字符串
-}
-
-class SolveSession(
-    val systemPrompt: String,
-    val turns: MutableList<Turn>,
-)
-```
-要点：
-- assistant 那轮要保存**模型原始 JSON 字符串**（不是解析后的对象），下一轮原样回传，模型才能延续结构
-- 图片只在首轮出现一次；追问只发文本（省 token、也避免重复传图）
-- 会话长度要控：超过 10 轮时丢掉最早的非首轮消息（首轮必须保留，否则模型不知道在解哪道题）
-
-### 5.3 改造点
-1. `SolveEngine` 增加：
-   ```kotlin
-   fun followUp(session: SolveSession, question: String, onReasoning: (String) -> Unit): SolveOutcome
-   ```
-   内部把 `session.turns` 与新的 user 文本拼成 messages，其余与 `execute` 相同。
-2. `AnswerCardOverlay` 底部加输入行：`EditText` + 「追问」按钮（有答案后才显示）。
-   - 注意 `FLAG_NOT_FOCUSABLE`：要能输入文字**必须**去掉这个 flag（或用 `FLAG_ALT_FOCUSABLE_IM`）。
-     这是最容易踩的坑 —— 悬浮窗默认不接收输入法焦点。
-   - 输入法弹起时卡片位置/高度要处理（`WindowManager` 不自动 resize）。
-   - 建议：点输入框时把卡片临时切成 `FLAG_NOT_FOCUSABLE` 关闭 + `focusable` 打开，并加 `SOFT_INPUT_ADJUST_RESIZE`。
-3. 流式复用：追问同样走 `chatCompletionStream`，思考过程继续用 `showReasoning`。
-4. 历史记录：`HistoryStore` 目前只存最终答案；M5 需要**存会话**（至少首轮图 + 首轮问答 + 后续追问），
-   建议 `history/<id>.json` 存会话、`history/<id>.jpg` 存图；点击历史 → 打开"会话视图"。
-5. 会话视图建议做成 **Activity + 悬浮卡片的混合**：
-   - 最简单可行：历史点击 → 进入一个全屏会话页（普通 Activity，列表形式的多轮气泡 + 输入框 + 顶部"查看题目图"），
-     而不是复用悬浮窗（悬浮窗做输入太重）。
-   - 悬浮窗里的追问保持轻量：只追加本轮问答，不展示完整历史。
-
-### 5.4 验收清单
-- [ ] 卡片里追问，模型能引用首轮题目作答（例如"再详细讲讲第二步"）
-- [ ] 追问时输入法能正常输入、卡片不被键盘遮挡
-- [ ] 历史点击进入会话视图，能看到题目图、能继续追问
-- [ ] 会话超过 10 轮不会无限增长 token
+- `HistoryStore` 把识题通道 `channel`、端侧原文 `ocrText`、模型回答和追问 `turns` 写入 `filesDir/history/index.json`。裁剪图独立保存。多实例共享读写锁，先写临时文件再原子替换索引。
+- `SolveSession.restore` 仅在记录明确为视觉、当前仍为视觉且没有 OCR 原文时尝试读图。OCR 记录优先用端侧原文。旧记录或图片缺失时用题干和已有问答，缺少题干也不自动发图。历史预览独立读取本地图片。
+- `SolveEngine.ask` 对每次请求都检查当前通道。保留首轮、最近 5 对成功问答、本次追问。失败时保留输入和原会话，重试不带上失败的内容。
+- `OverlayService` 将会话和历史 ID 绑定到各自卡片。卡片关闭后，已发出请求的成功回答仍会写入原记录，迟到的回调不能重开卡片。
+- JVM 回归可运行 `./gradlew testLiteDebugUnitTest testFullDebugUnitTest`。在 WSL 上如遇 Kotlin 守护进程连接超时，可加 `-Pkotlin.compiler.execution.strategy=in-process`。两版 Lint 可加 `--no-parallel --max-workers=1` 串行执行。
 
 ---
 
@@ -387,9 +352,9 @@ cp app/build/outputs/apk/lite/debug/app-lite-debug.apk /mnt/c/Users/FragransTea/
 ### 已完成（同轮，真机验证）
 - **历史 → 会话视图**：`ui/history/ConversationActivity`。点历史条目直接进会话页：
   题目图缩略图（点击全屏）、题目/答案/解析、每轮追问、底部输入框可**继续追问**、一键复制全部。
-  继续追问的做法：历史里存了本地题目图，`newVisionSession(jpeg)` 重建会话，再把已有问答回放进去。
+  v1.1.4 起按原通道和当前设置恢复会话，详见 §5。
 - **追问入历史**：`HistoryEntry.turns`（每轮 question/answer/时间），
-  `HistoryStore.appendTurn`；`OverlayService` 用 `activeHistoryId` 把追问写到同一条记录。
+  `HistoryStore.appendTurn` 把追问写到原卡片对应的记录。
 - 排版收敛：宽公式用 markdown 硬换行（不再分段）并吸收紧跟的纯标点，
   消掉了"公式后面孤零零一个句号"和"公式后突然一大块空白"。
 

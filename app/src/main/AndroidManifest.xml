@@ -31,6 +31,7 @@
     <application
         android:name=".ScreenSolveApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
@@ -68,14 +69,6 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!--
-          拍照模式的中转 Activity：调系统相机、拿回原图，再交给选区界面。
-          全透明 + 独立任务栈 + 不入最近任务，用户只会看到"相机 → 框选"。
-        -->
-        <!--
-          注意：这里**不能**加 noHistory。相机盖住本页时，noHistory 会把 Activity 直接结束掉，
-          startActivityForResult 的结果就没人接收了（表现为点完快门没反应）。
-        -->
-        <!--
           取景页是 Activity（相机预览必须有生命周期），所以拍照模式下必然有一次页面切换，
           这是相机本身决定的。但 taskAffinity="" 保证它**不加入搜题助手的任务栈**：
           拍完 finish 后回到用户原来那个 App，答案卡片再以悬浮窗盖上。
@@ -88,8 +81,6 @@
             android:screenOrientation="portrait"
             android:taskAffinity=""
             android:theme="@style/Theme.ScreenSolve" />
-
-        
 
         <activity
             android:name=".ui.history.HistoryActivity"

@@ -11,6 +11,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.text.InputType
@@ -24,6 +25,7 @@ import android.widget.Toast
 import com.fragranstea.screensolve.R
 import com.fragranstea.screensolve.recognize.Answer
 import com.fragranstea.screensolve.recognize.SolveError
+import com.fragranstea.screensolve.ui.messageRes
 import com.fragranstea.screensolve.util.DisplayUtils
 import com.fragranstea.screensolve.util.MathContent
 import com.fragranstea.screensolve.util.MathTextRenderer
@@ -57,6 +59,8 @@ class AnswerCardOverlay(
     private var footnoteView: TextView? = null
     private var copyButton: Button? = null
     private var current: Answer? = null
+    private var currentIsReply = false
+    private var scrollView: ScrollView? = null
 
     // --- M5 多轮追问 ---
     private var followUpInput: EditText? = null
@@ -74,17 +78,14 @@ class AnswerCardOverlay(
 
     /** 窗口参数与高度调节状态（顶部锚点拖动时会直接改 params.height）。 */
     private var paramsRef: WindowManager.LayoutParams? = null
-    private var handleDragStartY = 0f
-    private var handleDragStartHeight = 0
     private var minHeightPx = 0
     private var maxHeightPx = 0
 
-    fun showLoading() {
+    fun showLoading(textOnly: Boolean, followUp: Boolean = false) {
         ensureView()
-        current = null
-        headerView?.text = context.getString(R.string.answer_state_loading)
+        headerView?.setText(if (followUp) R.string.answer_follow_up_loading else R.string.answer_state_loading)
         showSections(question = false, answer = false, steps = false)
-        footnoteView?.text = context.getString(R.string.answer_state_loading_hint)
+        footnoteView?.setText(if (textOnly) R.string.answer_text_loading_hint else R.string.answer_state_loading_hint)
         footnoteView?.visibility = View.VISIBLE
         copyButton?.isEnabled = false
         followUpRow?.visibility = View.GONE
@@ -109,8 +110,10 @@ class AnswerCardOverlay(
      *   追问回复是"一段话"，用不着置信度标题、不需要回显题目，正文也不该用答案那种大字号。
      */
     fun showAnswer(answer: Answer, reply: Boolean = false) {
-        ensureView()
+        if (root == null) return
         current = answer
+        currentIsReply = reply
+        scrollView?.scrollTo(0, 0)
 
         val asReply = reply || answer.plainText
         headerView?.text = when {
@@ -171,13 +174,20 @@ class AnswerCardOverlay(
         followUpRow?.visibility = View.VISIBLE
     }
 
+    fun showFollowUpError(error: SolveError, question: String) {
+        current?.let { showAnswer(it, currentIsReply) }
+        followUpInput?.setText(question)
+        followUpInput?.setSelection(question.length)
+        Toast.makeText(context, error.messageRes(), Toast.LENGTH_LONG).show()
+    }
+
     fun showError(error: SolveError, detail: String?) {
-        ensureView()
+        if (root == null) return
         current = null
         headerView?.text = context.getString(R.string.answer_state_failed)
         showSections(question = false, answer = false, steps = false)
         footnoteView?.text = buildString {
-            append(errorText(error))
+            append(context.getString(error.messageRes()))
             if (!detail.isNullOrBlank()) {
                 appendLine()
                 appendLine()
@@ -293,29 +303,10 @@ class AnswerCardOverlay(
                 maxWidth,
             )
         } catch (t: Throwable) {
-            Log.e("AnswerCard", "渲染失败，回退纯文本: ${raw.take(80)}", t)
+            Log.e("AnswerCard", "渲染失败，回退纯文本")
             view.text = raw
         }
     }
-
-    /**
-     * 错误 → 可操作的话术。不要只印错误码，
-     * 要让用户知道"下一步该干什么"（去设置填 Key / 等一会儿 / 检查网络）。
-     */
-    private fun errorText(error: SolveError): String = context.getString(
-        when (error) {
-            SolveError.NO_API_KEY -> R.string.error_no_api_key
-            SolveError.INVALID_KEY -> R.string.error_invalid_key
-            SolveError.NO_BALANCE -> R.string.error_no_balance
-            SolveError.RATE_LIMIT -> R.string.error_rate_limit
-            SolveError.NETWORK -> R.string.error_network
-            SolveError.TIMEOUT -> R.string.error_timeout
-            SolveError.EMPTY_RESPONSE -> R.string.error_empty_response
-            SolveError.BAD_RESPONSE -> R.string.error_bad_response
-            SolveError.REQUEST_TOO_LARGE -> R.string.error_request_too_large
-            SolveError.UNKNOWN -> R.string.error_unknown
-        },
-    )
 
     /**
      * 追问输入法控制。
@@ -355,6 +346,7 @@ class AnswerCardOverlay(
         if (root != null) return
 
         val bounds = DisplayUtils.screenBounds(context)
+        val defaultHeight = (bounds.height() * 0.58f).toInt()
         val pad = DisplayUtils.dp(context, 18)
 
         val card = LinearLayout(context).apply {
@@ -408,6 +400,7 @@ class AnswerCardOverlay(
             addView(content, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
+        scrollView = scroll
         copyButton = Button(context).apply {
             text = context.getString(R.string.answer_copy)
             isEnabled = false
@@ -434,7 +427,45 @@ class AnswerCardOverlay(
                 setColor(HANDLE_COLOR)
             }
         }
-        val handleRow = FrameLayout(context).apply {
+        val handleRow = object : FrameLayout(context) {
+            private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+            private var downY = 0f
+            private var startHeight = 0
+            private var dragging = false
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                val live = paramsRef ?: return false
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downY = event.rawY
+                        startHeight = live.height
+                        dragging = false
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val delta = (downY - event.rawY).toInt()
+                        if (kotlin.math.abs(delta) > touchSlop) dragging = true
+                        if (dragging) resize(startHeight + delta)
+                    }
+                    MotionEvent.ACTION_UP -> if (!dragging) performClick()
+                }
+                return true
+            }
+
+            override fun performClick(): Boolean {
+                super.performClick()
+                val height = paramsRef?.height ?: return false
+                resize(if (height < maxHeightPx) maxHeightPx else defaultHeight)
+                return true
+            }
+
+            private fun resize(height: Int) {
+                val live = paramsRef ?: return
+                live.height = height.coerceIn(minHeightPx, maxHeightPx)
+                runCatching { windowManager.updateViewLayout(card, live) }
+            }
+        }.apply {
+            isClickable = true
+            contentDescription = context.getString(R.string.answer_resize)
             addView(
                 handleBar,
                 FrameLayout.LayoutParams(
@@ -465,6 +496,8 @@ class AnswerCardOverlay(
         // 追问输入行：有答案后才显示，避免识题过程中误触
         val input = EditText(context).apply {
             hint = context.getString(R.string.answer_follow_up_hint)
+            setTextColor(BODY_COLOR)
+            setHintTextColor(FOOTNOTE_COLOR)
             textSize = 14f
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             maxLines = 3
@@ -505,7 +538,7 @@ class AnswerCardOverlay(
         // 保留 FLAG_NOT_TOUCH_MODAL：卡片外的触摸仍然落到下层应用。
         val params = WindowManager.LayoutParams(
             bounds.width() - DisplayUtils.dp(context, 24),
-            (bounds.height() * 0.58f).toInt(),
+            defaultHeight,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT,
@@ -525,26 +558,6 @@ class AnswerCardOverlay(
             windowManager.addView(card, params)
             root = card
             paramsRef = params
-            handleRow.setOnTouchListener { _, event ->
-                val live = paramsRef ?: return@setOnTouchListener false
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        handleDragStartY = event.rawY
-                        handleDragStartHeight = live.height
-                        true
-                    }
-
-                    MotionEvent.ACTION_MOVE -> {
-                        // 卡片贴底，所以"向上拖"等于变高
-                        val delta = (handleDragStartY - event.rawY).toInt()
-                        live.height = (handleDragStartHeight + delta).coerceIn(minHeightPx, maxHeightPx)
-                        runCatching { windowManager.updateViewLayout(card, live) }
-                        true
-                    }
-
-                    else -> false
-                }
-            }
         } catch (t: Throwable) {
             onClosed?.invoke()
         }

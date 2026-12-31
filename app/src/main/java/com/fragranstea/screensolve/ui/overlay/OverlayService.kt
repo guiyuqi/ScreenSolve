@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -35,7 +36,6 @@ import com.fragranstea.screensolve.data.SecureKeyStore
 import com.fragranstea.screensolve.data.SettingsStore
 import com.fragranstea.screensolve.recognize.OcrRecognizer
 import com.fragranstea.screensolve.recognize.SolveSession
-import com.fragranstea.screensolve.recognize.PromptBuilder
 import com.fragranstea.screensolve.recognize.SolveEngine
 import com.fragranstea.screensolve.recognize.SolveError
 import com.fragranstea.screensolve.recognize.SolveOutcome
@@ -69,20 +69,12 @@ class OverlayService :
     private var bubbleParams: WindowManager.LayoutParams? = null
 
     private var projectionSession: ProjectionSession? = null
-    private var answerCard: AnswerCardOverlay? = null
+    @Volatile private var answerCard: AnswerCardOverlay? = null
     private var regionOverlay: RegionSelectOverlay? = null
 
     private lateinit var settingsStore: SettingsStore
     private lateinit var historyStore: HistoryStore
 
-    /** 当前会话（M5 多轮追问的上下文）；新一次识题会替换它。 */
-    private var activeSession: SolveSession? = null
-
-    /**
-     * 当前这张卡片对应的历史记录 id（0 = 还没有落库）。
-     * 追问成功后要往同一条记录里追加，所以必须记住它。
-     */
-    private var activeHistoryId: Long = 0L
     private lateinit var solveEngine: SolveEngine
 
     /** 用户点悬浮球时若还没有会话，授权完成之后要把这次抓帧继续做完。 */
@@ -120,7 +112,7 @@ class OverlayService :
                     setBubbleVisible(true)
                     toast(R.string.photo_failed)
                 } else {
-                    onMain { launchRegionSelector(photo) }
+                    launchRegionSelector(photo)
                 }
             }
             ACTION_REGION_CANCELLED -> {
@@ -135,12 +127,17 @@ class OverlayService :
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        super.onDestroy()
+        isRunning = false
         releaseProjectionSession()
+        regionOverlay?.remove()
+        regionOverlay = null
+        FrameHolder.clear()
+        answerCard?.remove()
+        answerCard = null
         bubble?.let { view -> runCatching { windowManager.removeView(view) } }
         bubble = null
         bubbleParams = null
-        isRunning = false
+        super.onDestroy()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -203,10 +200,7 @@ class OverlayService :
         }
         projectionSession = null
         isSessionActive = false
-        activeSession = null
-        activeHistoryId = 0L
-        answerCard?.remove()
-        answerCard = null
+        capturePendingAfterConsent = false
     }
 
     // ---------------- 悬浮球 ----------------
@@ -218,6 +212,7 @@ class OverlayService :
      * 位置沿用当前坐标（按新尺寸重新夹到屏幕内），用户不会觉得球"跳"了。
      */
     private fun rebuildBubble() {
+        val visible = bubble?.visibility == View.VISIBLE
         val old = bubbleParams
         val keepX = old?.x
         val keepY = old?.y
@@ -225,6 +220,7 @@ class OverlayService :
         bubble = null
         bubbleParams = null
         showBubble()
+        setBubbleVisible(visible)
         val params = bubbleParams ?: return
         if (keepX != null && keepY != null) {
             val bounds = DisplayUtils.screenBounds(this)
@@ -299,11 +295,14 @@ class OverlayService :
         snapToEdge(params, DisplayUtils.screenBounds(this))
         syncWindowPosition(params)
         runCatching { windowManager.updateViewLayout(view, params) }
-        positionStore.x = params.x
-        positionStore.y = params.y
+        positionStore.save(params.x, params.y)
     }
 
     override fun onBubbleTapped() {
+        if (settingsStore.channel == SettingsStore.Channel.OCR && !OcrRecognizer.available) {
+            toast(R.string.channel_ocr_blocked)
+            return
+        }
         // 拍照模式不需要录屏权限，直接调相机
         if (settingsStore.source == SettingsStore.Source.CAMERA) {
             launchPhotoCapture()
@@ -323,12 +322,6 @@ class OverlayService :
 
     // ---------------- 抓帧 ----------------
 
-    /**
-     * 抓当前这一帧。整体跑在工作线程：等新帧是阻塞操作，不能占主线程。
-     *
-     * 关键一步是**先隐藏悬浮球、再等一个新帧**：隐藏动作本身会产生一次画面变化，
-     * 所以新帧一定会来，从而保证截出来的画面里没有自己的悬浮球。
-     */
     /**
      * 拍照模式入口：先把自己藏起来（相机预览里不该出现悬浮球），
      * 相机页拿到原图后会把选区界面拉起来，后续流程与截屏模式完全一致。
@@ -355,43 +348,27 @@ class OverlayService :
             return
         }
         capturing = true
+        val frameBefore = session.frameCount
+        setBubbleVisible(false)
 
         Thread({
-            try {
-                val bubbleWasVisible = bubble?.visibility == View.VISIBLE
-                val frameBefore = session.frameCount
-
-                if (bubbleWasVisible) onMain { setBubbleVisible(false) }
-                val gotFreshFrame = if (bubbleWasVisible) {
-                    session.awaitFrameAfter(frameBefore, FRAME_WAIT_TIMEOUT_MS)
-                } else {
-                    true
-                }
-                val bitmap = session.snapshot()
-                val frameIndex = session.frameCount
-
-                if (bitmap == null) {
-                    Log.w(TAG, "抓帧为空（会话可能刚建立，还没产生第一帧）")
-                    onMain {
-                        setBubbleVisible(true)
-                        toast(R.string.toast_capture_failed)
-                    }
-                } else {
-                    Log.i(
-                        TAG,
-                        "抓帧成功 frame=$frameIndex fresh=$gotFreshFrame size=${bitmap.width}x${bitmap.height}",
-                    )
-                    // 悬浮球保持隐藏：紧接着要弹选区界面，它不该浮在选区上面
-                    onMain { launchRegionSelector(bitmap) }
-                }
-            } catch (t: Throwable) {
-                Log.e(TAG, "抓帧异常", t)
-                onMain {
-                    setBubbleVisible(true)
-                    toast(R.string.toast_capture_failed)
-                }
-            } finally {
+            val bitmap = try {
+                session.awaitFrameAfter(frameBefore, FRAME_WAIT_TIMEOUT_MS)
+                session.snapshot()
+            } catch (e: Exception) {
+                Log.e(TAG, "抓帧异常", e)
+                null
+            }
+            onMain {
                 capturing = false
+                // 用户可能已停止服务或释放截屏，迟到的结果不能再打开全屏选区。
+                if (projectionSession !== session || !session.isActive || bitmap == null) {
+                    bitmap?.recycle()
+                    setBubbleVisible(true)
+                    if (projectionSession === session) toast(R.string.toast_capture_failed)
+                } else {
+                    launchRegionSelector(bitmap)
+                }
             }
         }, "screensolve-capture").start()
     }
@@ -441,146 +418,87 @@ class OverlayService :
 
     /** 拿到裁剪好的题目图，开始识题（截屏与拍照两条来源都汇到这里）。 */
     private fun handleCropped(cropped: Bitmap) {
-        setBubbleVisible(true)
+        val channel = settingsStore.channel
+        val useOcr = channel == SettingsStore.Channel.OCR
+        if (useOcr && !OcrRecognizer.available) {
+            cropped.recycle()
+            setBubbleVisible(true)
+            toast(R.string.channel_ocr_blocked)
+            return
+        }
 
         val card = showAnswerCard()
-        // 新的一次框选＝新的一条历史，旧 id 不能带过来
-        activeHistoryId = 0L
-        card.showLoading()
-
-        val channel = settingsStore.channel
-        // lite 版本没有端侧 OCR：即便设置里残留 OCR 通道，也回退到视觉直传，不让用户白等
-        val useOcr = channel == SettingsStore.Channel.OCR && OcrRecognizer.available
+        card.showLoading(textOnly = useOcr)
         Thread({
-            // 流式思考过程：节流后再刷 UI，否则每个 token 都 post 一次会把主线程刷爆
-            var lastReasoningPost = 0L
-            val onReasoning: (String) -> Unit = { text ->
-                val now = System.currentTimeMillis()
-                if (now - lastReasoningPost >= REASONING_THROTTLE_MS) {
-                    lastReasoningPost = now
-                    onMain { card.showReasoning(text) }
+            try {
+                val ocrText = if (useOcr) OcrRecognizer.recognize(cropped) else null
+                if (useOcr && ocrText.isNullOrBlank()) {
+                    onCard(card) { card.showError(SolveError.OCR_EMPTY, null) }
+                    return@Thread
                 }
-            }
 
-            // 先统一压出 JPEG：视觉通道要用它发请求，OCR 通道和历史记录也要用它存图
-            val jpeg = try {
+                // JPEG 也用于历史预览，只有视觉会话能拿到图片。
                 val scaled = ImagePipeline.scaleToMaxLongSide(cropped)
-                try {
+                val jpeg = try {
                     ImagePipeline.toJpeg(scaled)
                 } finally {
                     if (scaled !== cropped) scaled.recycle()
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "裁剪/压缩失败", t)
-                null
-            }
-
-            val outcome = try {
-                if (jpeg == null) {
-                    SolveOutcome.Failure(SolveError.UNKNOWN, "图片处理失败")
-                } else if (useOcr) {
-                    // 先端侧出字（离线、不发原图），再把文本交给模型
-                    val text = OcrRecognizer.recognize(cropped)
-                    if (text.isNullOrBlank()) {
-                        Log.w(TAG, "OCR 未识别到文字")
-                        SolveOutcome.Failure(SolveError.EMPTY_RESPONSE, "OCR 未识别到文字")
-                    } else {
-                        val session = solveEngine.newTextSession(text)
-                        activeSession = session
-                        solveEngine.followUp(session.messages, onReasoning)
+                if (answerCard !== card) return@Thread
+                val style = settingsStore.customPrompt
+                val session = if (ocrText != null) SolveSession.text(style, ocrText) else SolveSession.vision(style, jpeg)
+                when (val outcome = solveEngine.ask(session, onReasoning = reasoningFor(card))) {
+                    is SolveOutcome.Success -> {
+                        val entry = historyStore.save(jpeg, outcome.answer, channel, ocrText)
+                        onCard(card) {
+                            // 会话和记录 id 跟随这张卡片，旧请求不能改写新题。
+                            card.onFollowUp = { question -> handleFollowUp(card, session, entry?.id, question) }
+                            card.showAnswer(outcome.answer)
+                            if (entry == null) toast(R.string.history_save_failed)
+                        }
                     }
-                } else {
-                    if (channel == SettingsStore.Channel.OCR) {
-                        Log.w(TAG, "当前为 lite 版本（无端侧 OCR），回退到视觉直传")
-                    }
-                    Log.i(TAG, "开始识题（视觉直传，流式）jpeg=${jpeg.size} bytes")
-                    val session = solveEngine.newVisionSession(jpeg)
-                    activeSession = session
-                    solveEngine.followUp(session.messages, onReasoning)
+                    is SolveOutcome.Failure -> onCard(card) { card.showError(outcome.error, outcome.detail) }
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "识题流程异常", t)
-                SolveOutcome.Failure(SolveError.UNKNOWN, t.message)
+            } catch (e: Exception) {
+                Log.e(TAG, "识题流程异常：${e.javaClass.simpleName}")
+                onCard(card) { card.showError(SolveError.UNKNOWN, null) }
             } finally {
                 cropped.recycle()
-            }
-            when (outcome) {
-                is SolveOutcome.Success -> {
-                    // 题干原文也打出来：这是判断"模型有没有读错题"的唯一自动化手段
-                    // （悬浮窗里的文字 uiautomator 抓不到，日志才是可核对的证据）
-                    Log.i(
-                        TAG,
-                        "识题成功 answer=${outcome.answer.answer.take(60)} steps=${outcome.answer.steps.size} conf=${outcome.answer.confidence}",
-                    )
-                    Log.i(TAG, "识别题干=${outcome.answer.question.take(120)}")
-                    outcome.answer.steps.forEachIndexed { index, step ->
-                        Log.i(TAG, "步骤${index + 1}=${step.take(120)}")
-                    }
-                    // 成功后落历史（题目图只存本地，随应用卸载一起消失）
-                    activeSession?.appendAssistant(outcome.answer.raw)
-                    activeHistoryId = historyStore.save(jpeg, outcome.answer)?.id ?: 0L
-                }
-                is SolveOutcome.Failure -> Log.w(TAG, "识题失败 error=${outcome.error} detail=${outcome.detail}")
-            }
-            onMain {
-                when (outcome) {
-                    is SolveOutcome.Success -> card.showAnswer(outcome.answer)
-                    is SolveOutcome.Failure -> card.showError(outcome.error, outcome.detail)
-                }
             }
         }, "screensolve-solve").start()
     }
 
-    /**
-     * M5：在同一个卡片里继续追问。
-     *
-     * 上下文由 [activeSession] 维护（system + 首轮图/文本 + 历次问答），
-     * assistant 那轮保存的是模型原始 JSON，保证多轮之间结构不漂移。
-     */
-    private fun handleFollowUp(question: String) {
-        val session = activeSession
-        val card = answerCard
-        if (session == null || card == null) {
-            Log.w(TAG, "追问被丢弃：session=${session != null} card=${card != null} q=${question.take(40)}")
-            toast(R.string.toast_follow_up_lost)
-            return
-        }
-        session.appendUserText(question + PromptBuilder.followUpInstruction())
-        card.showLoading()
-        Log.i(TAG, "追问：${question.take(80)}")
-
+    private fun handleFollowUp(card: AnswerCardOverlay, session: SolveSession, historyId: Long?, question: String) {
+        if (answerCard !== card) return
+        val textOnly = !session.hasImage || settingsStore.channel == SettingsStore.Channel.OCR
+        card.showLoading(textOnly, followUp = true)
         Thread({
-            var lastPost = 0L
-            val onReasoning: (String) -> Unit = { text ->
-                val now = System.currentTimeMillis()
-                if (now - lastPost >= REASONING_THROTTLE_MS) {
-                    lastPost = now
-                    onMain { card.showReasoning(text) }
-                }
-            }
-            val outcome = solveEngine.followUp(session.messages, onReasoning)
-            when (outcome) {
+            when (val outcome = solveEngine.ask(session, question, reasoningFor(card))) {
                 is SolveOutcome.Success -> {
-                    session.appendAssistant(outcome.answer.raw)
-                    Log.i(TAG, "追问成功 answer=${outcome.answer.answer.take(60)}")
-                    // 追问也要留在历史里，否则关掉卡片这段解释就没了
-                    if (activeHistoryId != 0L) {
-                        historyStore.appendTurn(
-                            activeHistoryId,
-                            question,
-                            outcome.answer.toReplyText(),
-                        )
+                    val saved = historyId?.let { historyStore.appendTurn(it, question, outcome.answer.toReplyText()) }
+                    onCard(card) {
+                        card.showAnswer(outcome.answer, reply = true)
+                        if (saved == null) toast(R.string.history_save_failed)
                     }
                 }
-                is SolveOutcome.Failure -> Log.w(TAG, "追问失败 error=${outcome.error}")
-            }
-            onMain {
-                when (outcome) {
-                    is SolveOutcome.Success -> card.showAnswer(outcome.answer, reply = true)
-                    is SolveOutcome.Failure -> card.showError(outcome.error, outcome.detail)
-                }
+                is SolveOutcome.Failure -> onCard(card) { card.showFollowUpError(outcome.error, question) }
             }
         }, "screensolve-followup").start()
+    }
+
+    private fun onCard(card: AnswerCardOverlay, block: () -> Unit) {
+        onMain { if (answerCard === card) block() }
+    }
+
+    private fun reasoningFor(card: AnswerCardOverlay): (String) -> Unit {
+        var lastPost = 0L
+        return { text ->
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastPost >= REASONING_THROTTLE_MS) {
+                lastPost = now
+                onCard(card) { card.showReasoning(text) }
+            }
+        }
     }
 
     private fun showAnswerCard(): AnswerCardOverlay {
@@ -591,7 +509,6 @@ class OverlayService :
         setBubbleVisible(false)
 
         val card = AnswerCardOverlay(this, windowManager)
-        card.onFollowUp = { question -> handleFollowUp(question) }
         card.onClosed = {
             if (answerCard === card) {
                 answerCard = null
@@ -779,6 +696,7 @@ class OverlayService :
         }
 
         fun releaseSession(context: Context) {
+            if (!isRunning || !isSessionActive) return
             context.startService(
                 Intent(context, OverlayService::class.java).setAction(ACTION_RELEASE_SESSION),
             )
@@ -786,6 +704,7 @@ class OverlayService :
 
         /** 授权成功：把 resultCode 与授权 Intent 转交给服务。 */
         fun deliverConsent(context: Context, resultCode: Int, data: Intent) {
+            if (!isRunning) return
             val intent = Intent(context, OverlayService::class.java)
                 .setAction(ACTION_CONSENT_RESULT)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -794,6 +713,7 @@ class OverlayService :
         }
 
         fun deliverConsentDenied(context: Context) {
+            if (!isRunning) return
             val intent = Intent(context, OverlayService::class.java)
                 .setAction(ACTION_CONSENT_DENIED)
             ContextCompat.startForegroundService(context, intent)
@@ -802,17 +722,20 @@ class OverlayService :
         /** 选区完成：裁剪结果放在 [FrameHolder.cropped]，这里只负责通知服务继续。 */
         /** 拍照中转 Activity 拿到照片后调用：让服务弹出选区。 */
         fun notifyPhotoReady(context: Context) {
+            if (!isRunning) return
             val intent = Intent(context, OverlayService::class.java).setAction(ACTION_PHOTO_READY)
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun notifyRegionSelected(context: Context) {
+            if (!isRunning) return
             val intent = Intent(context, OverlayService::class.java)
                 .setAction(ACTION_REGION_SELECTED)
             ContextCompat.startForegroundService(context, intent)
         }
 
         fun notifyRegionCancelled(context: Context) {
+            if (!isRunning) return
             val intent = Intent(context, OverlayService::class.java)
                 .setAction(ACTION_REGION_CANCELLED)
             ContextCompat.startForegroundService(context, intent)

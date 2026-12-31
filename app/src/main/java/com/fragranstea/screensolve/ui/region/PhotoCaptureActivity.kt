@@ -53,6 +53,7 @@ class PhotoCaptureActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!canContinue()) return
         setContentView(buildLayout())
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
@@ -145,6 +146,7 @@ class PhotoCaptureActivity : AppCompatActivity() {
     private fun startCamera() {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
+            if (!canContinue()) return@addListener
             try {
                 val provider = providerFuture.get()
                 val preview = Preview.Builder().build().also {
@@ -187,6 +189,7 @@ class PhotoCaptureActivity : AppCompatActivity() {
     }
 
     private fun takePhoto() {
+        if (!canContinue()) return
         val capture = imageCapture ?: return
         shutter.isEnabled = false
         capture.takePicture(
@@ -217,8 +220,12 @@ class PhotoCaptureActivity : AppCompatActivity() {
                         runOnUiThread { photoFailed() }
                         return
                     }
-                    Log.i(TAG, "拍照成功 ${bitmap.width}x${bitmap.height}")
                     runOnUiThread {
+                        // 按下快门后可能已取消或停止悬浮服务，迟到的回调不能再提交照片。
+                        if (!canContinue()) {
+                            bitmap.recycle()
+                            return@runOnUiThread
+                        }
                         handled = true
                         // 只留在内存里：不写相册、也不写磁盘，用完即弃
                         FrameHolder.frame = bitmap
@@ -237,15 +244,28 @@ class PhotoCaptureActivity : AppCompatActivity() {
     }
 
     private fun photoFailed() {
+        if (!canContinue()) return
         shutter.isEnabled = true
         Toast.makeText(this, R.string.photo_failed, Toast.LENGTH_SHORT).show()
     }
 
+    /** 只在主线程检查；原服务已停止时直接退出，避免通过结果通知重新启动它。 */
+    private fun canContinue(): Boolean {
+        if (handled || isFinishing || isDestroyed) return false
+        if (OverlayService.isRunning) return true
+        handled = true
+        finish()
+        return false
+    }
+
+    private fun notifyCancelled() {
+        if (handled) return
+        handled = true
+        if (OverlayService.isRunning) OverlayService.notifyRegionCancelled(this)
+    }
+
     private fun cancel() {
-        if (!handled) {
-            handled = true
-            OverlayService.notifyRegionCancelled(this)
-        }
+        notifyCancelled()
         finish()
     }
 
@@ -255,7 +275,7 @@ class PhotoCaptureActivity : AppCompatActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_PERMISSION) {
+        if (requestCode == REQUEST_PERMISSION && canContinue()) {
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
                 startCamera()
             } else {
@@ -269,10 +289,7 @@ class PhotoCaptureActivity : AppCompatActivity() {
         super.onDestroy()
         runCatching { if (torchOn) camera?.cameraControl?.enableTorch(false) }
         cameraExecutor.shutdown()
-        if (isFinishing && !handled) {
-            handled = true
-            OverlayService.notifyRegionCancelled(this)
-        }
+        if (isFinishing) notifyCancelled()
     }
 
     private companion object {

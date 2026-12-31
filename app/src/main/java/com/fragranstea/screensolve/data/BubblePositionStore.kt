@@ -1,6 +1,7 @@
 package com.fragranstea.screensolve.data
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * 悬浮球位置记忆（贴边后的坐标）。
@@ -16,13 +17,15 @@ class BubblePositionStore(context: Context) {
     val hasPosition: Boolean
         get() = prefs.getInt(KEY_X, UNSET) != UNSET && prefs.getInt(KEY_Y, UNSET) != UNSET
 
-    var x: Int
-        get() = prefs.getInt(KEY_X, UNSET)
-        set(value) = prefs.edit().putInt(KEY_X, value).apply()
+    val x: Int get() = prefs.getInt(KEY_X, UNSET)
+    val y: Int get() = prefs.getInt(KEY_Y, UNSET)
 
-    var y: Int
-        get() = prefs.getInt(KEY_Y, UNSET)
-        set(value) = prefs.edit().putInt(KEY_Y, value).apply()
+    fun save(x: Int, y: Int) {
+        prefs.edit {
+            putInt(KEY_X, x)
+            putInt(KEY_Y, y)
+        }
+    }
 
     private companion object {
         const val PREFS_NAME = "bubble_position"

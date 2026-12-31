@@ -7,8 +7,7 @@ import android.util.AttributeSet
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
-import android.widget.ImageView
-import kotlin.math.max
+import androidx.appcompat.widget.AppCompatImageView
 import kotlin.math.min
 
 /**
@@ -26,11 +25,10 @@ import kotlin.math.min
 class ZoomImageView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : ImageView(context, attrs) {
+) : AppCompatImageView(context, attrs) {
 
     private val matrix = Matrix()
     private val matrixValues = FloatArray(9)
-    private val baseRect = RectF()
     private val viewRect = RectF()
 
     private var minScale = 1f
@@ -69,20 +67,17 @@ class ZoomImageView @JvmOverloads constructor(
         object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                onSingleTap?.invoke()
-                return true
-            }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean = performClick()
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                val target = if (currentScale > minScale * 1.05f) minScale else DOUBLE_TAP_SCALE
-                zoomTo(target, e.x, e.y)
+                zoomToFitMultiple(if (isZoomed) 1f else 2.5f, e.x, e.y)
                 return true
             }
         },
     )
 
     init {
+        isClickable = true
         scaleType = ScaleType.MATRIX
     }
 
@@ -105,7 +100,6 @@ class ZoomImageView @JvmOverloads constructor(
         matrix.postTranslate((vw - iw * fitScale) / 2f, (vh - ih * fitScale) / 2f)
         imageMatrix = matrix
 
-        baseRect.set(0f, 0f, iw, ih)
         viewRect.set(0f, 0f, vw, vh)
     }
 
@@ -128,6 +122,12 @@ class ZoomImageView @JvmOverloads constructor(
         imageMatrix = matrix
     }
 
+    override fun performClick(): Boolean {
+        super.performClick()
+        onSingleTap?.invoke()
+        return true
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
@@ -139,8 +139,15 @@ class ZoomImageView @JvmOverloads constructor(
                 dragging = true
             }
 
+            MotionEvent.ACTION_POINTER_UP -> {
+                // 双指缩放结束后，以剩下的手指为拖动起点，避免图片突然跳动。
+                val remaining = if (event.actionIndex == 0) 1 else 0
+                lastX = event.getX(remaining)
+                lastY = event.getY(remaining)
+            }
+
             MotionEvent.ACTION_MOVE -> {
-                if (dragging && !scaleDetector.isInProgress) {
+                if (dragging && event.pointerCount == 1 && !scaleDetector.isInProgress) {
                     val dx = event.x - lastX
                     val dy = event.y - lastY
                     matrix.postTranslate(dx, dy)
@@ -196,13 +203,6 @@ class ZoomImageView @JvmOverloads constructor(
 
         if (dx != 0f || dy != 0f) matrix.postTranslate(dx, dy)
     }
-
-    /** 双击最多是"放大到看细节"，再大就没意义了 */
-    private var doubleTapTarget = 0f
-        get() = max(minScale * 2.5f, minScale)
-
-    private val DOUBLE_TAP_SCALE: Float
-        get() = doubleTapTarget
 
     private companion object {
         const val MAX_SCALE = 5f

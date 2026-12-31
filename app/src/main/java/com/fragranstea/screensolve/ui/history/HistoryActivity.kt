@@ -17,6 +17,7 @@ import com.fragranstea.screensolve.R
 import com.fragranstea.screensolve.data.HistoryEntry
 import com.fragranstea.screensolve.data.HistoryStore
 import com.fragranstea.screensolve.util.DisplayUtils
+import com.fragranstea.screensolve.util.ImagePreview
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -85,9 +86,13 @@ class HistoryActivity : AppCompatActivity() {
             store.imageFile(entry)?.let { file ->
                 // 缩略图按 1/4 采样解码，避免解码整张原图
                 val options = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeFile(file.absolutePath, options)?.let { setImageBitmap(it) }
+                BitmapFactory.decodeFile(file.absolutePath, options)?.let {
+                    setImageBitmap(it)
+                    contentDescription = getString(R.string.history_view_image)
+                    setOnClickListener { ImagePreview.show(this@HistoryActivity, file) }
+                }
             }
-            setOnClickListener { openConversation(entry) }
+            if (drawable == null) visibility = View.GONE
         }
 
         val texts = LinearLayout(this).apply {
@@ -96,7 +101,7 @@ class HistoryActivity : AppCompatActivity() {
             setPadding(pad, 0, 0, 0)
         }
         val title = TextView(this).apply {
-            text = plain(entry.question.ifBlank { entry.answer })
+            text = plain(entry.question.ifBlank { entry.ocrText ?: entry.answer })
             textSize = 14f
             maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
@@ -109,6 +114,7 @@ class HistoryActivity : AppCompatActivity() {
             textSize = 13f
             setTextColor(ContextCompat.getColor(this@HistoryActivity, R.color.brand_text))
             maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
             setPadding(0, (4 * density).toInt(), 0, 0)
         }
         val time = TextView(this).apply {

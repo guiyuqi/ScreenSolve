@@ -2,8 +2,9 @@ package com.fragranstea.screensolve.capture
 
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.util.Base64
+import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 
 /**
  * 把"整屏截图 + 选区"变成可以直接发给模型的图片数据。
@@ -36,18 +37,18 @@ object ImagePipeline {
         val ratio = maxLongSide.toFloat() / longSide
         val targetWidth = (source.width * ratio).toInt().coerceAtLeast(1)
         val targetHeight = (source.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true)
+        return source.scale(targetWidth, targetHeight)
     }
 
     fun toJpeg(bitmap: Bitmap, quality: Int = JPEG_QUALITY): ByteArray {
         val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        check(bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)) { "JPEG 压缩失败" }
         return out.toByteArray()
     }
 
     /** data URL 形式：DeepSeek 视觉接口支持 base64 内联，这是最简单的方式。 */
     fun toDataUrl(jpeg: ByteArray): String {
-        val base64 = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        val base64 = Base64.getEncoder().encodeToString(jpeg)
         return "data:image/jpeg;base64,$base64"
     }
 

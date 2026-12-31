@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import com.fragranstea.screensolve.R
 import java.io.File
 
 /**
@@ -34,6 +35,7 @@ object ImagePreview {
         val original = bitmap
         val zoom = ZoomImageView(context).apply {
             setBackgroundColor(Color.BLACK)
+            contentDescription = context.getString(R.string.history_view_image)
             setImageBitmap(original)
             onSingleTap = {
                 // 放大状态下点一下不关闭：拖动看图时手指稍微一停就会触发单击，很容易误关
@@ -48,7 +50,7 @@ object ImagePreview {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setBackgroundColor(0x99000000.toInt())
-            contentDescription = context.getString(com.fragranstea.screensolve.R.string.image_rotate)
+            contentDescription = context.getString(R.string.image_rotate)
             setOnClickListener {
                 rotation = (rotation + 90) % 360
                 zoom.setImageBitmap(rotateBitmap(original, rotation))
@@ -57,7 +59,7 @@ object ImagePreview {
         }
 
         val hint = TextView(context).apply {
-            text = context.getString(com.fragranstea.screensolve.R.string.image_zoom_hint)
+            text = context.getString(R.string.image_zoom_hint)
             textSize = 12f
             setTextColor(0xCCFFFFFF.toInt())
             setBackgroundColor(0x66000000)
@@ -68,6 +70,7 @@ object ImagePreview {
         // 放大状态下单击不关闭，必须留一个明确的关闭出口，否则用户会觉得"退不出去"
         val close = TextView(context).apply {
             text = "✕"
+            contentDescription = context.getString(R.string.answer_close)
             textSize = 18f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER

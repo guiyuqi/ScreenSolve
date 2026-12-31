@@ -10,8 +10,8 @@
     <string name="notif_text">Floating button is on. Tap it to solve a question.</string>
     <string name="notif_action_stop">Stop</string>
 
-    <string name="main_subtitle">Screenshot question solver</string>
-    <string name="main_subtitle_debug">Screenshot question solver · debug %1$s</string>
+    <string name="main_subtitle">Tap the floating button and select one question</string>
+    <string name="main_subtitle_debug">Tap the floating button and select one question · debug %1$s</string>
     <string name="main_section_permission">Permissions</string>
     <string name="main_status_overlay_on">Display over other apps: granted</string>
     <string name="main_status_overlay_off">Display over other apps: not granted (required to show the button)</string>
@@ -24,7 +24,6 @@
     <string name="main_btn_start">Start floating button</string>
     <string name="main_btn_stop">Stop floating button</string>
 
-    <string name="main_section_session">Capture session</string>
     <string name="main_status_session_on">Capture session: active (tapping the button grabs a frame without asking again)</string>
     <string name="main_status_session_off">Capture session: not established (consent is requested on the first tap)</string>
     <string name="main_btn_release_session">Release capture session</string>
@@ -40,7 +39,6 @@
     <string name="toast_session_ready">Capture session ready. Tap the floating button to grab a frame.</string>
     <string name="toast_session_lost">The system ended the capture session. Consent is needed again.</string>
     <string name="toast_capture_failed">Failed to grab a frame, please retry</string>
-    <string name="toast_follow_up_lost">This question session has ended. Capture the question again.</string>
 
     <string name="region_hint_empty">Drag or adjust corners. Select a single question — multiple questions reduce answer quality</string>
     <string name="region_hint_sized">%1$d×%2$d · drag a corner to fine-tune\nSelect one question (multiple lowers quality)</string>
@@ -48,7 +46,7 @@
     <string name="region_cancel">Cancel</string>
 
     <string name="answer_state_loading">Solving…</string>
-    <string name="answer_state_loading_hint">The selected area was sent to the model. Deep thinking takes longer.</string>
+    <string name="answer_state_loading_hint">Image mode sends the crop. Deep thinking takes longer.</string>
     <string name="answer_thinking">Thinking…\n%1$s</string>
     <string name="answer_state_failed">Failed</string>
     <string name="answer_header_subject">%1$s · confidence %2$d%%</string>
@@ -59,12 +57,10 @@
     <string name="answer_label_reply">REPLY</string>
     <string name="answer_label_steps">STEPS</string>
     <string name="answer_step_item">%1$d. %2$s</string>
-    <string name="answer_question">Question: %1$s</string>
-    <string name="answer_body_answer">Answer: %1$s</string>
-    <string name="answer_body_steps">Steps:</string>
     <string name="answer_body_knowledge">Concepts: %1$s</string>
     <string name="answer_low_confidence">Warning: the model is not confident. Check that the question text above was read correctly.</string>
     <string name="answer_copy">Copy answer</string>
+    <string name="answer_resize">Tap to expand or restore the answer card, or drag to resize</string>
     <string name="answer_close">Close</string>
     <string name="answer_copied">Answer copied</string>
     <string name="answer_error_detail">Detail: %1$s</string>
@@ -84,11 +80,12 @@
     <string name="settings_section_key">API key</string>
     <string name="settings_key_saved">Saved (encrypted with the Android Keystore, never stored in plain text)</string>
     <string name="settings_key_missing">Not set. Solving needs a DeepSeek API key.</string>
+    <string name="settings_key_save_failed">Could not encrypt and save the API key. Unlock your device and retry.</string>
     <string name="settings_key_hint">Paste your DeepSeek API key</string>
     <string name="settings_key_clear">Delete the saved key</string>
     <string name="settings_key_cleared">Deleted</string>
     <string name="settings_section_channel">Solving channel</string>
-    <string name="settings_channel_vision">Image passthrough (recommended): send the screenshot to the multimodal model</string>
+    <string name="settings_channel_vision">Image mode sends the crop to DeepSeek. Best for formulas and diagrams.</string>
     <string name="settings_channel_ocr">On-device OCR + text model (offline text extraction, fewer tokens, sends no image)</string>
     <string name="settings_channel_ocr_unavailable">On-device OCR + text model (requires the full build)</string>
     <string name="settings_section_thinking">Thinking mode</string>
@@ -100,15 +97,14 @@
     <string name="settings_saved">Saved</string>
 
     <string name="main_section_settings">Settings</string>
-    <string name="main_btn_settings">Open settings (API key / prompt)</string>
+    <string name="main_btn_settings">Open settings (API key, solving mode, prompt)</string>
 
     <string name="history_title">History</string>
-    <string name="history_empty">No records yet. After solving a question, the crop and answer are kept locally (never uploaded).</string>
+    <string name="history_empty">No history yet. This device keeps the crops and answers for your last 10 questions.</string>
     <string name="history_clear">Clear history</string>
     <string name="history_clear_confirm">This deletes all history and local question images. Continue?</string>
     <string name="history_cancel">Cancel</string>
     <string name="history_cancel_ok">OK</string>
-    <string name="history_detail">History detail</string>
     <string name="history_answer_prefix">Answer: %1$s</string>
     <string name="main_btn_history">History (last 10)</string>
     <string name="history_view_image">View question image</string>
@@ -117,10 +113,7 @@
     <!-- M5: history conversation view -->
     <string name="conversation_title">Question session</string>
     <string name="conversation_back">Back</string>
-    <string name="conversation_label_ask">Asked</string>
     <string name="history_missing">That record is gone</string>
-    <string name="conversation_image_missing">No stored question image, cannot follow up</string>
-    <string name="conversation_failed">Follow-up failed: %1$s</string>
     <string name="image_zoom_hint">Pinch or double-tap to zoom, tap to close</string>
 
     <!-- 1.1.0: capture source and bubble style -->
@@ -133,7 +126,6 @@
     <string name="settings_bubble_dot">Minimal: small white dot (10dp visual)</string>
     <string name="settings_bubble_hint">Takes effect immediately; the bubble resizes in place. The dot is small visually but keeps a comfortable touch area.</string>
     <string name="photo_no_camera">Camera failed to start; no usable camera on this device</string>
-    <string name="photo_cancelled">Photo cancelled</string>
     <string name="photo_failed">Photo failed, please retry</string>
     <string name="photo_hint">Point at the question, then crop</string>
     <string name="photo_cancel">Cancel</string>
@@ -146,4 +138,19 @@
     <string name="image_rotate">Rotate 90°</string>
     <string name="photo_torch">Flashlight</string>
     <string name="photo_torch_unavailable">No flash unit on this device</string>
+
+    <string name="main_status_camera">Tap the floating button to take a photo and crop it. Camera access is required on first use.</string>
+    <string name="main_channel_vision">Image mode · Sends the crop to DeepSeek for each new question</string>
+    <string name="main_channel_ocr">On-device OCR · Sends only text to DeepSeek for each new question</string>
+    <string name="main_btn_change_channel">Choose solving mode</string>
+    <string name="channel_ocr_blocked">Your text-only setting is still saved. OCR for new questions requires the full build. To use lite, select Image mode and save to allow sending the crop to DeepSeek.</string>
+    <string name="answer_text_loading_hint">Text-only mode sends text and keeps the crop on this device.</string>
+    <string name="answer_follow_up_loading">Answering your follow-up…</string>
+    <string name="history_save_failed">Could not save this answer to history. Copy it before leaving.</string>
+    <string name="error_ocr_empty">No text recognized. Select clearer text and retry. No image was sent.</string>
+    <string name="error_channel_changed">Text-only mode is now on. Select the question again. No image was sent.</string>
+    <string name="conversation_text_only">Follow-ups send text only. The crop stays on this device.</string>
+    <string name="conversation_legacy">Older record · Text-only follow-ups</string>
+    <string name="conversation_with_image">Follow-ups send the crop and chat to DeepSeek.</string>
+    <string name="conversation_copy_all">Copy all</string>
 </resources>

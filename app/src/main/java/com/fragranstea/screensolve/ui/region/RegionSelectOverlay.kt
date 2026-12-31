@@ -3,13 +3,13 @@ package com.fragranstea.screensolve.ui.region
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Button
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.fragranstea.screensolve.R
@@ -37,26 +37,24 @@ class RegionSelectOverlay(
     /** 取消（含按返回键） */
     var onCancel: (() -> Unit)? = null
 
-    private var root: FrameLayout? = null
-    private var params: WindowManager.LayoutParams? = null
+    private var root: View? = null
     private var regionView: RegionSelectView? = null
     private var frame: Bitmap? = null
     private var confirmButton: Button? = null
     private var hintView: TextView? = null
 
     fun show(frameBitmap: Bitmap) {
-        frame = frameBitmap
         if (root != null) return
+        frame = frameBitmap
 
         val density = DisplayUtils.density(context)
-        val bounds = DisplayUtils.screenBounds(context)
 
-        val container = FrameLayout(context).apply {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF000000.toInt())
         }
 
         val selector = RegionSelectView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)
             onSelectionChanged = { rect -> renderHint(rect) }
             setFrame(frameBitmap)
         }
@@ -64,6 +62,9 @@ class RegionSelectOverlay(
         val hint = TextView(context).apply {
             textSize = 14f
             setTextColor(0xFFFFFFFF.toInt())
+            // 手势中提示内容会变化，固定高度以免图片跟着上下跳。
+            setLines(2)
+            ellipsize = TextUtils.TruncateAt.END
         }
 
         val cancel = Button(context).apply {
@@ -78,7 +79,7 @@ class RegionSelectOverlay(
         val bottomBar = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xCC000000.toInt())
-            setPadding((24 * density).toInt(), (16 * density).toInt(), (24 * density).toInt(), (24 * density).toInt())
+            setPadding((24 * density).toInt(), 0, (24 * density).toInt(), (12 * density).toInt())
             addView(hint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(
                 LinearLayout(context).apply {
@@ -92,29 +93,23 @@ class RegionSelectOverlay(
                     )
                 },
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                    topMargin = (12 * density).toInt()
+                    topMargin = (8 * density).toInt()
                 },
             )
         }
 
-        container.addView(selector)
-        container.addView(
-            bottomBar,
-            FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                gravity = Gravity.BOTTOM
-            },
-        )
+        // 为操作栏单独留出位置，图片最底部和两个下角也能看见、拖动。
+        container.addView(selector, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        container.addView(bottomBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // 返回键要能取消，所以窗口是 focusable 的（悬浮窗默认不带焦点，收不到按键）
         container.isFocusableInTouchMode = true
 
         val layoutParams = WindowManager.LayoutParams(
-            bounds.width(),
-            bounds.height(),
+            MATCH_PARENT,
+            MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -139,7 +134,6 @@ class RegionSelectOverlay(
         }
 
         root = container
-        params = layoutParams
         regionView = selector
         confirmButton = confirm
         hintView = hint
@@ -147,6 +141,7 @@ class RegionSelectOverlay(
 
         // 首帧尺寸确定后再刷一次提示与按钮状态（预选框是 onSizeChanged 里给的）
         container.post {
+            if (root !== container) return@post
             renderHint(selector.selectionInBitmap())
             container.requestFocus()
         }
@@ -155,7 +150,6 @@ class RegionSelectOverlay(
     fun remove() {
         root?.let { runCatching { windowManager.removeView(it) } }
         root = null
-        params = null
         regionView = null
         confirmButton = null
         hintView = null
@@ -182,6 +176,7 @@ class RegionSelectOverlay(
     }
 
     private fun cancelWithCallback() {
+        if (root == null) return
         remove()
         onCancel?.invoke()
     }

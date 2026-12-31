@@ -24,16 +24,18 @@ android {
         applicationId = "com.fragranstea.screensolve"
         minSdk = 29
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.1.3"
+        versionCode = 15
+        versionName = "1.1.4"
 
         // 只保留真机需要的 ABI（ML Kit 会给每个 ABI 各带一份 10MB 级原生库）
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+    }
 
-        // 只打包中英文资源：AndroidX / Material 自带几十种语言的字符串，不裁的话白白占体积
-        resourceConfigurations += listOf("zh", "en")
+    androidResources {
+        // 只打包中英文资源。
+        localeFilters += listOf("zh", "en")
     }
 
     /**
@@ -128,4 +130,6 @@ dependencies {
 
     // 纯 JVM 单元测试
     testImplementation("junit:junit:4.13.2")
+    // Android 的 org.json 在本地单测中只有空实现。
+    testImplementation("org.json:json:20240303")
 }

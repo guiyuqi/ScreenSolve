@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/settingsScroll"
+    android:fitsSystemWindows="true"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -33,6 +35,7 @@
             android:hint="@string/settings_key_hint"
             android:importantForAutofill="no"
             android:inputType="textPassword"
+            android:saveEnabled="false"
             android:maxLines="1" />
 
         <Button
@@ -132,8 +135,15 @@
 
         <!-- 通道 -->
         <TextView
+            android:id="@+id/tvChannelTitle"
             style="@style/SectionTitle"
             android:text="@string/settings_section_channel" />
+
+        <TextView
+            android:id="@+id/tvOcrUnavailable"
+            style="@style/StatusText"
+            android:text="@string/channel_ocr_blocked"
+            android:visibility="gone" />
 
         <RadioGroup
             android:layout_width="match_parent"

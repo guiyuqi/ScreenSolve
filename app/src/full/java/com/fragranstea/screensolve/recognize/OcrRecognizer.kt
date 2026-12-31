@@ -34,7 +34,6 @@ object OcrRecognizer {
             val image = InputImage.fromBitmap(bitmap, 0)
             val result = Tasks.await(recognizer.process(image), timeoutMs, TimeUnit.MILLISECONDS)
             val text = result.text.trim()
-            Log.i(TAG, "OCR 得到 ${text.length} 字：${text.take(120)}")
             text.ifBlank { null }
         } catch (t: Throwable) {
             Log.w(TAG, "OCR 失败", t)

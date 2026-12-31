@@ -28,7 +28,7 @@ object PromptBuilder {
 
     private const val SCHEMA = """{
   "subject": "学科，如 数学/物理/英语",
-  "question": "题目原文，逐字照抄图片中读到的内容",
+  "question": "题目原文，完整保留题干和选项",
   "answer": "最终答案，尽量简洁，如 A / x=3 / 12cm",
   "steps": ["第一步", "第二步"],
   "conclusion": "一句话总结思路",
@@ -61,7 +61,7 @@ object PromptBuilder {
         appendLine("   不要改写、不要概括、不要省略选项 —— 用户要靠这段原文核对你是不是识别对了。")
         appendLine("2. 如果图片里选项显示不全、或根本没有选项（有些网页只渲染了题干），")
         appendLine("   就在 question 末尾注明「（图片中未显示选项）」，严禁自己补全或猜测选项。")
-                appendLine("3. 【多题同屏】如果画面里有多道题，**只回答其中最完整、最清晰的一道**。")
+        appendLine("3. 【多题同屏】如果画面里有多道题，**只回答其中最完整、最清晰的一道**。")
         appendLine("   多题同时作答会分散注意力、降低质量，所以不要试图一次答完；")
         appendLine("   question 只抄你作答的那一道题，并在 conclusion 末尾提醒用户\"建议每次只框一道题，答案会更准\"。")
         appendLine("4. 如果图片不清晰、或画面里没有题目，answer 填写\"无法识别\"，并在 conclusion 说明原因。")
@@ -95,7 +95,11 @@ object PromptBuilder {
 
     /** OCR 通道把识别出的文本交给模型。 */
     fun userInstructionForText(questionText: String): String = buildString {
-        appendLine("下面是 OCR 识别出的题目文本，请作答：")
+        if (questionText.isBlank()) {
+            append("原题文字未保存，请根据已有回答继续对话。信息不足时请用户补充题干，切勿猜测。")
+            return@buildString
+        }
+        appendLine("下面是识别出的题目文本，请作答：")
         appendLine("-----")
         appendLine(questionText.trim())
         appendLine("-----")

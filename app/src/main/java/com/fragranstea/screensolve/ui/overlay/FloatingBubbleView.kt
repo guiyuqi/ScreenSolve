@@ -21,7 +21,7 @@ import kotlin.math.abs
  *
  * 坐标约定：所有对外回调传的都是「窗口左上角在屏幕坐标系中的位置」（单位：物理像素）。
  */
-class FloatingBubbleView(
+class FloatingBubbleView @JvmOverloads constructor(
     context: Context,
     private val style: SettingsStore.BubbleStyle = SettingsStore.BubbleStyle.DEFAULT,
 ) : View(context) {

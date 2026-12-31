@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 包括裁剪图、OCR 原文、问答和本地设置。覆盖安装仍沿用应用私有目录。 -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="history/" />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="history/" />
+        <exclude domain="sharedpref" path="." />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:fitsSystemWindows="true"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:fillViewport="true">
@@ -51,6 +52,10 @@
             style="@style/SectionTitle"
             android:text="@string/main_section_switch" />
 
+        <TextView
+            android:id="@+id/tvChannelStatus"
+            style="@style/StatusText" />
+
         <Button
             android:id="@+id/btnToggle"
             style="@style/ActionButton"
@@ -58,7 +63,7 @@
 
         <TextView
             style="@style/SectionTitle"
-            android:text="@string/main_section_session" />
+            android:text="@string/settings_section_source" />
 
         <TextView
             android:id="@+id/tvSessionStatus"

@@ -18,9 +18,9 @@
     <string name="notif_action_stop">关闭</string>
 
     <!-- 主界面 -->
-    <string name="main_subtitle">悬浮窗截图搜题</string>
+    <string name="main_subtitle">点悬浮球，框选一道题</string>
     <!-- 仅调试版显示（带版本号），正式包不展示构建信息 -->
-    <string name="main_subtitle_debug">悬浮窗截图搜题 · 调试版 %1$s</string>
+    <string name="main_subtitle_debug">点悬浮球，框选一道题 · 调试版 %1$s</string>
     <string name="main_section_permission">权限状态</string>
     <string name="main_status_overlay_on">悬浮窗权限：已授权</string>
     <string name="main_status_overlay_off">悬浮窗权限：未授权（必须授权才能显示悬浮球）</string>
@@ -34,7 +34,6 @@
     <string name="main_btn_stop">停止悬浮球</string>
 
     <!-- M2：截屏会话 -->
-    <string name="main_section_session">截屏会话</string>
     <string name="main_status_session_on">截屏会话：进行中（点悬浮球直接抓帧，不会再弹授权框）</string>
     <string name="main_status_session_off">截屏会话：未建立（首次点悬浮球时会请求授权）</string>
     <string name="main_btn_release_session">释放截屏会话</string>
@@ -52,7 +51,6 @@
     <string name="toast_session_ready">截屏会话已就绪，再点悬浮球即可抓帧</string>
     <string name="toast_session_lost">截屏会话已被系统结束，需要重新授权</string>
     <string name="toast_capture_failed">抓帧失败，请重试</string>
-    <string name="toast_follow_up_lost">这道题的会话已结束，请重新框选识题</string>
 
     <!-- M3：选区 -->
     <string name="region_hint_empty">按住拖动或调整四角。建议只框一道题 —— 多题同框会分散模型注意力、降低质量</string>
@@ -62,7 +60,7 @@
 
     <!-- M3：答案卡片 -->
     <string name="answer_state_loading">正在识题…</string>
-    <string name="answer_state_loading_hint">已把选区发给模型，正在等待结果。开启"深度思考"会更慢一些。</string>
+    <string name="answer_state_loading_hint">视觉直传会发送框选图。开启深度思考时，等待时间会更长。</string>
     <string name="answer_thinking">思考中…\n%1$s</string>
     <string name="answer_state_failed">识题失败</string>
     <string name="answer_header_subject">%1$s · 置信度 %2$d%%</string>
@@ -73,12 +71,10 @@
     <string name="answer_label_reply">回答</string>
     <string name="answer_label_steps">解析</string>
     <string name="answer_step_item">%1$d. %2$s</string>
-    <string name="answer_question">题目：%1$s</string>
-    <string name="answer_body_answer">答案：%1$s</string>
-    <string name="answer_body_steps">解析：</string>
     <string name="answer_body_knowledge">知识点：%1$s</string>
     <string name="answer_low_confidence">⚠ 模型对这道题把握不大，建议核对上面的题目原文是否识别正确。</string>
     <string name="answer_copy">复制答案</string>
+    <string name="answer_resize">点按展开或还原答案卡片，拖动调整高度</string>
     <string name="answer_close">关闭</string>
     <string name="answer_copied">答案已复制</string>
     <string name="answer_error_detail">细节：%1$s</string>
@@ -100,11 +96,12 @@
     <string name="settings_section_key">API Key</string>
     <string name="settings_key_saved">已保存（加密存在 Android Keystore，不落明文）</string>
     <string name="settings_key_missing">未设置。识题需要 DeepSeek API Key。</string>
+    <string name="settings_key_save_failed">无法加密保存 API Key，请解锁手机后重试。</string>
     <string name="settings_key_hint">粘贴 DeepSeek API Key</string>
     <string name="settings_key_clear">清除已保存的 Key</string>
     <string name="settings_key_cleared">已清除</string>
     <string name="settings_section_channel">识题通道</string>
-    <string name="settings_channel_vision">视觉直传（推荐）：截图直接交给多模态模型</string>
+    <string name="settings_channel_vision">视觉直传（适合公式和图形题），将框选图发给 DeepSeek</string>
     <string name="settings_channel_ocr">端侧 OCR + 文本模型（离线出字、省 token，但不把原图发出去）</string>
     <string name="settings_channel_ocr_unavailable">端侧 OCR + 文本模型（需安装 full 版本）</string>
     <string name="settings_section_thinking">思考模式</string>
@@ -117,16 +114,15 @@
 
     <!-- 主界面新增 -->
     <string name="main_section_settings">设置</string>
-    <string name="main_btn_settings">打开设置（API Key / 提示词）</string>
+    <string name="main_btn_settings">打开设置（API Key / 识题方式 / 提示词）</string>
 
     <!-- M4：历史记录 -->
     <string name="history_title">历史记录</string>
-    <string name="history_empty">还没有记录。搜一道题之后，题目图和答案会保存在本地（只存本机，不上传）。</string>
+    <string name="history_empty">还没有历史记录。识题成功后，最近 10 道题的裁剪图和回答会保存在本机。</string>
     <string name="history_clear">清空历史</string>
     <string name="history_clear_confirm">会删除全部历史记录和本地题目图，确定吗？</string>
     <string name="history_cancel">取消</string>
     <string name="history_cancel_ok">确定</string>
-    <string name="history_detail">历史详情</string>
     <string name="history_answer_prefix">答案：%1$s</string>
     <string name="main_btn_history">历史记录（最近 10 次）</string>
     <string name="history_view_image">查看题目图</string>
@@ -135,10 +131,7 @@
     <!-- M5：历史会话视图 -->
     <string name="conversation_title">题目会话</string>
     <string name="conversation_back">返回</string>
-    <string name="conversation_label_ask">再问</string>
     <string name="history_missing">这条记录已经不在了</string>
-    <string name="conversation_image_missing">这条记录没有存题目图，无法继续追问</string>
-    <string name="conversation_failed">追问失败：%1$s</string>
     <string name="image_zoom_hint">双击或双指缩放，单击关闭</string>
 
     <!-- 1.1.0：识题来源与悬浮球样式 -->
@@ -151,7 +144,6 @@
     <string name="settings_bubble_dot">极简：小白点（视觉 10dp），不挡内容</string>
     <string name="settings_bubble_hint">切换后立即生效，悬浮球会原地变小/变大，位置保持不变。小白点样式只把视觉缩小，可点区域仍然留得比较大，方便点中。</string>
     <string name="photo_no_camera">相机启动失败，这台设备可能没有可用摄像头</string>
-    <string name="photo_cancelled">已取消拍照</string>
     <string name="photo_failed">拍照失败，请重试</string>
     <string name="photo_hint">对准题目，拍完再框选</string>
     <string name="photo_cancel">取消拍照</string>
@@ -165,4 +157,19 @@
     <string name="image_rotate">旋转 90°</string>
     <string name="photo_torch">手电补光</string>
     <string name="photo_torch_unavailable">这台设备没有闪光灯</string>
+
+    <string name="main_status_camera">拍照框选。点悬浮球打开相机，首次使用需要相机权限。</string>
+    <string name="main_channel_vision">视觉直传 · 识别新题时将框选图发给 DeepSeek</string>
+    <string name="main_channel_ocr">端侧 OCR · 识别新题时只向 DeepSeek 发送文字</string>
+    <string name="main_btn_change_channel">设置识题通道</string>
+    <string name="channel_ocr_blocked">已保留纯文字设置。lite 版无法用 OCR 识别新题。请安装 full 版，或选择「视觉直传」并保存，允许将框选图发给 DeepSeek。</string>
+    <string name="answer_text_loading_hint">纯文字模式只发送文字，题目图保留在本机。</string>
+    <string name="answer_follow_up_loading">正在回答追问…</string>
+    <string name="history_save_failed">回答未能保存到历史记录，请先复制需要的内容。</string>
+    <string name="error_ocr_empty">没有识别到文字。请框选更清晰的文字再试，图片未上传。</string>
+    <string name="error_channel_changed">已切换到纯文字模式，请重新框选。图片未上传。</string>
+    <string name="conversation_text_only">追问只发送文字，题目图留在本机</string>
+    <string name="conversation_legacy">旧版记录 · 追问只发送文字</string>
+    <string name="conversation_with_image">追问会将题目图和对话发送给 DeepSeek</string>
+    <string name="conversation_copy_all">复制全部</string>
 </resources>

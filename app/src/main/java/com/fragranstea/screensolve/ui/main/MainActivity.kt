@@ -11,21 +11,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.fragranstea.screensolve.R
-import com.fragranstea.screensolve.ui.overlay.OverlayService
+import com.fragranstea.screensolve.data.SettingsStore
+import com.fragranstea.screensolve.recognize.OcrRecognizer
 import com.fragranstea.screensolve.ui.history.HistoryActivity
+import com.fragranstea.screensolve.ui.overlay.OverlayService
 import com.fragranstea.screensolve.ui.settings.SettingsActivity
 import com.fragranstea.screensolve.util.Permissions
 
-/**
- * 主界面：权限引导 + 悬浮球总开关。
- * M1 用 XML + findViewById，避免在脚手架阶段引入额外变量；等设置页/历史页落地再评估 Compose。
- */
+/** 主界面：权限引导、当前识题方式与悬浮球开关。 */
 class MainActivity : AppCompatActivity() {
+
+    private val settings by lazy { SettingsStore(this) }
+    private val ocrUnavailable: Boolean
+        get() = !OcrRecognizer.available && settings.channel == SettingsStore.Channel.OCR
 
     private lateinit var overlayStatus: TextView
     private lateinit var notificationStatus: TextView
     private lateinit var grantOverlayButton: Button
     private lateinit var grantNotificationButton: Button
+    private lateinit var channelStatus: TextView
     private lateinit var toggleButton: Button
     private lateinit var sessionStatus: TextView
     private lateinit var releaseSessionButton: Button
@@ -41,6 +45,7 @@ class MainActivity : AppCompatActivity() {
         notificationStatus = findViewById(R.id.tvNotifStatus)
         grantOverlayButton = findViewById(R.id.btnGrantOverlay)
         grantNotificationButton = findViewById(R.id.btnGrantNotif)
+        channelStatus = findViewById(R.id.tvChannelStatus)
         toggleButton = findViewById(R.id.btnToggle)
         sessionStatus = findViewById(R.id.tvSessionStatus)
         releaseSessionButton = findViewById(R.id.btnReleaseSession)
@@ -106,6 +111,13 @@ class MainActivity : AppCompatActivity() {
             OverlayService.stop(this)
             Toast.makeText(this, R.string.toast_bubble_stopped, Toast.LENGTH_SHORT).show()
         } else {
+            if (ocrUnavailable) {
+                startActivity(
+                    Intent(this, SettingsActivity::class.java)
+                        .putExtra(SettingsActivity.EXTRA_SHOW_CHANNEL, true),
+                )
+                return
+            }
             if (!Permissions.canDrawOverlays(this)) {
                 Toast.makeText(this, R.string.toast_need_overlay_permission, Toast.LENGTH_LONG).show()
                 startActivity(Permissions.overlaySettingsIntent(this))
@@ -145,16 +157,32 @@ class MainActivity : AppCompatActivity() {
         grantNotificationButton.visibility =
             if (needsNotification && !canNotify) View.VISIBLE else View.GONE
 
+        channelStatus.setText(
+            when {
+                ocrUnavailable -> R.string.channel_ocr_blocked
+                settings.channel == SettingsStore.Channel.OCR -> R.string.main_channel_ocr
+                else -> R.string.main_channel_vision
+            },
+        )
         toggleButton.setText(
-            if (OverlayService.isRunning) R.string.main_btn_stop else R.string.main_btn_start,
+            when {
+                OverlayService.isRunning -> R.string.main_btn_stop
+                ocrUnavailable -> R.string.main_btn_change_channel
+                else -> R.string.main_btn_start
+            },
         )
 
-        val sessionActive = OverlayService.isRunning && OverlayService.isSessionActive
-        sessionStatus.text = getString(
-            if (sessionActive) R.string.main_status_session_on else R.string.main_status_session_off,
+        val camera = settings.source == SettingsStore.Source.CAMERA
+        val sessionActive = !camera && OverlayService.isRunning && OverlayService.isSessionActive
+        sessionStatus.setText(
+            when {
+                camera -> R.string.main_status_camera
+                sessionActive -> R.string.main_status_session_on
+                else -> R.string.main_status_session_off
+            },
         )
         sessionStatus.setTextColor(
-            ContextCompat.getColor(this, if (sessionActive) R.color.status_ok else R.color.status_warn),
+            ContextCompat.getColor(this, if (camera || sessionActive) R.color.status_ok else R.color.status_warn),
         )
         releaseSessionButton.visibility = if (sessionActive) View.VISIBLE else View.GONE
     }

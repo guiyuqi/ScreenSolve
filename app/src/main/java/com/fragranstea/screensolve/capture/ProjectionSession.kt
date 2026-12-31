@@ -13,6 +13,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import androidx.core.graphics.createBitmap
 import com.fragranstea.screensolve.util.DisplayUtils
 
 /**
@@ -212,7 +213,7 @@ class ProjectionSession(private val context: Context) {
         val rowPadding = rowStride - pixelStride * image.width
         val paddedWidth = image.width + rowPadding / pixelStride
 
-        val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+        val padded = createBitmap(paddedWidth, image.height)
         buffer.rewind()
         padded.copyPixelsFromBuffer(buffer)
 

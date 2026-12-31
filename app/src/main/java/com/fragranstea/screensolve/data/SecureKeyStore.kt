@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.edit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -40,7 +41,7 @@ class SecureKeyStore(context: Context) {
         val cipherText = cipher.doFinal(trimmed.toByteArray(Charsets.UTF_8))
         // GCM 的 IV 必须与密文一起保存，否则无法解密
         val blob = Base64.encodeToString(cipher.iv + cipherText, Base64.NO_WRAP)
-        prefs.edit().putString(KEY_BLOB, blob).apply()
+        prefs.edit { putString(KEY_BLOB, blob) }
     }
 
     fun load(): String? {
@@ -65,7 +66,7 @@ class SecureKeyStore(context: Context) {
     fun hasKey(): Boolean = prefs.contains(KEY_BLOB)
 
     fun clear() {
-        prefs.edit().remove(KEY_BLOB).apply()
+        prefs.edit { remove(KEY_BLOB) }
     }
 
     private fun getOrCreateKey(): SecretKey {

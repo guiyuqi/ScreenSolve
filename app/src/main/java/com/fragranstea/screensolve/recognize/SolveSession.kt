@@ -1,66 +1,85 @@
 package com.fragranstea.screensolve.recognize
 
+import com.fragranstea.screensolve.capture.ImagePipeline
+import com.fragranstea.screensolve.data.HistoryEntry
+import com.fragranstea.screensolve.data.SettingsStore.Channel
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * 一次识题会话（M5 多轮追问用）。
- *
- * 直接持有 **API 所需的 messages 数组**，首轮之后每次追问都往里追加：
- * system → user(首轮图/OCR文本) → assistant(模型原始 JSON) → user(追问) → assistant → …
- *
- * 关键点：assistant 那一轮保存**模型原始输出的 JSON 字符串**而不是解析后的对象，
- * 下一轮原样回传，模型才能延续"同一道题、同一份结构"的上下文；
- * 如果换成我们重新拼的文本，多轮之间就会出现格式漂移。
- */
-class SolveSession(
-    systemPrompt: String,
-    firstUserContent: JSONArray,
+/** 每道题单独持有上下文。只有视觉会话可以持有图片，文字会话从不接收预览图。 */
+class SolveSession private constructor(
+    private val style: String,
+    private val imageUrl: String?,
+    private var questionText: String,
 ) {
+    val hasImage: Boolean get() = imageUrl != null
+    private var firstAnswer: String? = null
+    private val turns = ArrayDeque<Pair<String, String>>()
 
-    val messages: JSONArray = JSONArray().apply {
-        put(JSONObject().apply { put("role", "system"); put("content", systemPrompt) })
-        put(JSONObject().apply { put("role", "user"); put("content", firstUserContent) })
-    }
+    /** 每次发送前检查当前设置，切到 OCR 后已打开的视觉卡片也不再发图。 */
+    fun messagesFor(current: Channel, followUp: String? = null): JSONArray {
+        val image = imageUrl?.takeIf { current == Channel.VISION }
+        val system = if (image == null) PromptBuilder.systemPromptForText(style) else PromptBuilder.systemPrompt(style)
+        val firstUser = if (image == null) {
+            textContent(PromptBuilder.userInstructionForText(questionText))
+        } else {
+            textContent(PromptBuilder.userInstruction()).put(JSONObject().apply {
+                put("type", "image_url")
+                put("image_url", JSONObject().put("url", image))
+            })
+        }
 
-    fun appendUserText(text: String) {
-        messages.put(
-            JSONObject().apply {
-                put("role", "user")
-                put(
-                    "content",
-                    JSONArray().apply {
-                        put(JSONObject().apply { put("type", "text"); put("text", text) })
-                    },
-                )
-            },
-        )
-        trim()
-    }
-
-    fun appendAssistant(rawContent: String) {
-        messages.put(
-            JSONObject().apply {
-                put("role", "assistant")
-                put("content", rawContent)
-            },
-        )
-    }
-
-    /**
-     * 控制上下文长度：**首轮三条（system / 首轮 user / 首轮 assistant）必须保留**，
-     * 否则模型会失去"在解哪道题"的锚点。之后最多再留 [MAX_FOLLOW_UP_TURNS] * 2 条。
-     */
-    private fun trim() {
-        val fixedPrefix = 3   // system + user(图) + assistant(首次答案)
-        val maxFollowUpMessages = MAX_FOLLOW_UP_TURNS * 2
-        while (messages.length() > fixedPrefix + maxFollowUpMessages) {
-            // 删掉最早的一条追问（索引 fixedPrefix 处），保持首轮不动
-            messages.remove(fixedPrefix)
+        return JSONArray().apply {
+            put(message("system", system))
+            put(message("user", firstUser))
+            firstAnswer?.let { put(message("assistant", it)) }
+            for ((question, answer) in turns) {
+                put(message("user", textContent(question)))
+                put(message("assistant", answer))
+            }
+            // 本次提问只放到请求快照里。失败或重试都不会污染下一次请求。
+            if (followUp != null) {
+                put(message("user", textContent(followUp + PromptBuilder.followUpInstruction())))
+            }
         }
     }
 
-    private companion object {
-        const val MAX_FOLLOW_UP_TURNS = 5
+    /** 只提交成功的一轮。保留首轮和最近五对完整问答，避免出现孤立的回答。 */
+    fun recordAnswer(followUp: String?, answer: Answer) {
+        if (followUp == null) {
+            firstAnswer = answer.raw
+            if (questionText.isBlank()) questionText = answer.question
+        } else {
+            turns.addLast(followUp to answer.raw)
+            if (turns.size > MAX_FOLLOW_UP_TURNS) turns.removeFirst()
+        }
+    }
+
+    private fun message(role: String, content: Any) = JSONObject().put("role", role).put("content", content)
+
+    private fun textContent(text: String) =
+        JSONArray().put(JSONObject().put("type", "text").put("text", text))
+
+    companion object {
+        private const val MAX_FOLLOW_UP_TURNS = 5
+
+        fun vision(style: String, jpeg: ByteArray) = SolveSession(style, ImagePipeline.toDataUrl(jpeg), "")
+
+        fun text(style: String, ocrText: String) = SolveSession(style, null, ocrText)
+
+        /** 旧记录没有可信的通道标记，不能根据有没有缩略图来推断。 */
+        fun restore(
+            entry: HistoryEntry,
+            style: String,
+            current: Channel,
+            readImage: () -> ByteArray?,
+        ): SolveSession {
+            val jpeg = if (entry.maySendImage(current)) readImage() else null
+            val image = jpeg?.takeIf { it.isNotEmpty() }?.let(ImagePipeline::toDataUrl)
+            return SolveSession(style, image, entry.ocrText ?: entry.question).apply {
+                firstAnswer = entry.toContextText()
+                entry.turns.takeLast(MAX_FOLLOW_UP_TURNS).forEach { turns.addLast(it.question to it.answer) }
+            }
+        }
     }
 }

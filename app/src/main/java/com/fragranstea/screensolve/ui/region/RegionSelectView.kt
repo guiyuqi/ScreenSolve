@@ -3,6 +3,7 @@ package com.fragranstea.screensolve.ui.region
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
@@ -12,6 +13,7 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import com.fragranstea.screensolve.R
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * 选区视图。
@@ -20,7 +22,7 @@ import kotlin.math.hypot
  * 比"空白画布上重新拖一个框"自然得多 —— 用户多数时候只需要微调，而不是从头画。
  *
  * 手势约定：
- * - 拖角：调整该角（四角各自独立，命中判定给 32dp 的手指容差，比视觉半径大得多）
+ * - 拖角：调整该角（四角各自独立，命中判定给 34dp 的手指容差，比视觉半径大得多）
  * - 框内拖动：整体平移
  * - 框外拖动：重新画一个新框（保留旧的拖拽习惯）
  */
@@ -54,7 +56,6 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
     /** 选区（视图坐标系）。 */
     private val selRect = RectF()
     private var hasSelection = false
-    private var pendingDefaultSelection = false
 
     private var mode = DragMode.NONE
     private var lastX = 0f
@@ -69,24 +70,27 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
 
     fun setFrame(bitmap: Bitmap) {
         frame = bitmap
-        if (width > 0 && height > 0) {
-            computeDstRect()
-            applyDefaultSelection()
-        } else {
-            pendingDefaultSelection = true
-        }
+        computeDstRect()
+        applyDefaultSelection()
         notifySelection()
         invalidate()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (w <= 0 || h <= 0) return
+        val previous = RectF(dstRect)
         computeDstRect()
-        if (pendingDefaultSelection) {
-            pendingDefaultSelection = false
+        if (hasSelection && !previous.isEmpty) {
+            // 旋转或窗口缩放后仍框住原图的同一部分。
+            val transform = Matrix()
+            transform.setRectToRect(previous, dstRect, Matrix.ScaleToFit.FILL)
+            transform.mapRect(selRect)
+        } else {
             applyDefaultSelection()
-            notifySelection()
         }
+        mode = DragMode.NONE
+        notifySelection()
     }
 
     /**
@@ -100,10 +104,15 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
         val w = width
         val h = height
         if (bmp == null || w <= 0 || h <= 0) {
-            dstRect.set(0f, 0f, w.toFloat(), h.toFloat())
+            dstRect.setEmpty()
             return
         }
-        val scale = minOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
+        // 选框拖到图片边界时也要留得下四个圆点。
+        val margin = handleRadius + handleStrokePaint.strokeWidth / 2f
+        val scale = minOf(
+            (w - 2 * margin).coerceAtLeast(1f) / bmp.width,
+            (h - 2 * margin).coerceAtLeast(1f) / bmp.height,
+        )
         val drawW = bmp.width * scale
         val drawH = bmp.height * scale
         val left = (w - drawW) / 2f
@@ -111,13 +120,10 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
         dstRect.set(left, top, left + drawW, top + drawH)
     }
 
-    /**
-     * 预选框：屏幕中间偏大的一块，用户在此基础上微调。
-     * 底边留到 80% 而不是更下 —— 底部操作栏（约屏幕 13%）会盖住角落的拖拽点。
-     */
+    /** 预选框落在图片区域内，有黑边时不能按整个视图算。 */
     private fun applyDefaultSelection() {
-        if (width <= 0 || height <= 0) return
-        // 预选框落在**图片区域**内（有黑边时不能按整个视图算）
+        hasSelection = !dstRect.isEmpty
+        if (!hasSelection) return
         val left = dstRect.left
         val top = dstRect.top
         val right = dstRect.right
@@ -125,25 +131,21 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
         val insetX = (right - left) * 0.04f
         val insetY = (bottom - top) * 0.08f
         selRect.set(left + insetX, top + insetY, right - insetX, bottom - insetY * 1.2f)
-        hasSelection = true
     }
 
     /** 当前选区（位图坐标系）；不存在时返回 null。 */
     fun selectionInBitmap(): Rect? {
-        if (!hasSelection) return null
+        if (!hasSelection || dstRect.isEmpty) return null
         val bmp = frame ?: return null
         if (selRect.width() < 4f || selRect.height() < 4f) return null
-        val drawW = (dstRect.right - dstRect.left).coerceAtLeast(1f)
-        val drawH = (dstRect.bottom - dstRect.top).coerceAtLeast(1f)
-        // 等比缩放，所以 x/y 用同一个比例；再减去黑边偏移
-        val scaleX = bmp.width / drawW
-        val scaleY = bmp.height / drawH
+        val scaleX = bmp.width / dstRect.width()
+        val scaleY = bmp.height / dstRect.height()
         return Rect(
-            ((selRect.left - dstRect.left) * scaleX).toInt().coerceIn(0, bmp.width - 1),
-            ((selRect.top - dstRect.top) * scaleY).toInt().coerceIn(0, bmp.height - 1),
-            ((selRect.right - dstRect.left) * scaleX).toInt().coerceIn(1, bmp.width),
-            ((selRect.bottom - dstRect.top) * scaleY).toInt().coerceIn(1, bmp.height),
-        )
+            ((selRect.left - dstRect.left) * scaleX).roundToInt().coerceIn(0, bmp.width),
+            ((selRect.top - dstRect.top) * scaleY).roundToInt().coerceIn(0, bmp.height),
+            ((selRect.right - dstRect.left) * scaleX).roundToInt().coerceIn(0, bmp.width),
+            ((selRect.bottom - dstRect.top) * scaleY).roundToInt().coerceIn(0, bmp.height),
+        ).takeUnless { it.isEmpty }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -166,27 +168,29 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
         canvas.drawRect(selRect, borderPaint)
 
         // 四角拖拽点
-        for ((cx, cy) in corners()) {
-            canvas.drawCircle(cx, cy, handleRadius, handleFillPaint)
-            canvas.drawCircle(cx, cy, handleRadius, handleStrokePaint)
-        }
+        drawHandle(canvas, selRect.left, selRect.top)
+        drawHandle(canvas, selRect.right, selRect.top)
+        drawHandle(canvas, selRect.left, selRect.bottom)
+        drawHandle(canvas, selRect.right, selRect.bottom)
     }
 
-    private fun corners(): List<Pair<Float, Float>> = listOf(
-        selRect.left to selRect.top,
-        selRect.right to selRect.top,
-        selRect.left to selRect.bottom,
-        selRect.right to selRect.bottom,
-    )
+    private fun drawHandle(canvas: Canvas, x: Float, y: Float) {
+        canvas.drawCircle(x, y, handleRadius, handleFillPaint)
+        canvas.drawCircle(x, y, handleRadius, handleStrokePaint)
+    }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (frame == null) return false
+        if (frame == null || dstRect.isEmpty) return false
+        val x = event.x.coerceIn(dstRect.left, dstRect.right)
+        val y = event.y.coerceIn(dstRect.top, dstRect.bottom)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastX = event.x
-                lastY = event.y
+                lastX = x
+                lastY = y
                 mode = resolveMode(event.x, event.y)
                 if (mode == DragMode.NEW) {
+                    // 黑边上的触摸可以够到角点，但不能从黑边新建选框。
+                    if (!dstRect.contains(event.x, event.y)) return false
                     // 从框外开始拖：清掉旧框，重新画
                     hasSelection = false
                     notifySelection()
@@ -199,45 +203,21 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
                 when (mode) {
                     DragMode.NONE -> return false
                     DragMode.NEW -> {
-                        val left = minOf(lastX, event.x).coerceIn(0f, width.toFloat())
-                        val right = maxOf(lastX, event.x).coerceIn(0f, width.toFloat())
-                        val top = minOf(lastY, event.y).coerceIn(0f, height.toFloat())
-                        val bottom = maxOf(lastY, event.y).coerceIn(0f, height.toFloat())
-                        if (right - left >= minSize && bottom - top >= minSize) {
-                            selRect.set(left, top, right, bottom)
-                            hasSelection = true
-                        }
+                        selRect.set(minOf(lastX, x), minOf(lastY, y), maxOf(lastX, x), maxOf(lastY, y))
+                        hasSelection = selRect.width() >= minSize && selRect.height() >= minSize
                     }
 
                     DragMode.MOVE -> {
-                        val dx = event.x - lastX
-                        val dy = event.y - lastY
-                        val newLeft = (selRect.left + dx).coerceIn(0f, width - selRect.width())
-                        val newTop = (selRect.top + dy).coerceIn(0f, height - selRect.height())
-                        selRect.offsetTo(newLeft, newTop)
-                        lastX = event.x
-                        lastY = event.y
+                        val dx = (x - lastX).coerceAtLeast(dstRect.left - selRect.left)
+                            .coerceAtMost(dstRect.right - selRect.right)
+                        val dy = (y - lastY).coerceAtLeast(dstRect.top - selRect.top)
+                            .coerceAtMost(dstRect.bottom - selRect.bottom)
+                        selRect.offset(dx, dy)
+                        lastX = x
+                        lastY = y
                     }
 
-                    DragMode.TOP_LEFT -> {
-                        selRect.left = event.x.coerceIn(0f, selRect.right - minSize)
-                        selRect.top = event.y.coerceIn(0f, selRect.bottom - minSize)
-                    }
-
-                    DragMode.TOP_RIGHT -> {
-                        selRect.right = event.x.coerceIn(selRect.left + minSize, width.toFloat())
-                        selRect.top = event.y.coerceIn(0f, selRect.bottom - minSize)
-                    }
-
-                    DragMode.BOTTOM_LEFT -> {
-                        selRect.left = event.x.coerceIn(0f, selRect.right - minSize)
-                        selRect.bottom = event.y.coerceIn(selRect.top + minSize, height.toFloat())
-                    }
-
-                    DragMode.BOTTOM_RIGHT -> {
-                        selRect.right = event.x.coerceIn(selRect.left + minSize, width.toFloat())
-                        selRect.bottom = event.y.coerceIn(selRect.top + minSize, height.toFloat())
-                    }
+                    else -> resizeFromCorner(x, y)
                 }
                 notifySelection()
                 invalidate()
@@ -246,9 +226,7 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 // 拖出来的新框太小，或者被拖成了零面积：恢复预选框，别让用户面对"什么都没有"
-                if (!hasSelection || selRect.width() < minSize || selRect.height() < minSize) {
-                    applyDefaultSelection()
-                }
+                if (!hasSelection) applyDefaultSelection()
                 mode = DragMode.NONE
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
                 notifySelection()
@@ -259,6 +237,22 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
         return super.onTouchEvent(event)
     }
 
+    private fun resizeFromCorner(x: Float, y: Float) {
+        // 窗口缩小后原框可能已小于最小拖动尺寸，仍允许用户向外拉大。
+        val minWidth = minOf(minSize, selRect.width())
+        val minHeight = minOf(minSize, selRect.height())
+        if (mode == DragMode.TOP_LEFT || mode == DragMode.BOTTOM_LEFT) {
+            selRect.left = minOf(x, selRect.right - minWidth)
+        } else {
+            selRect.right = maxOf(x, selRect.left + minWidth)
+        }
+        if (mode == DragMode.TOP_LEFT || mode == DragMode.TOP_RIGHT) {
+            selRect.top = minOf(y, selRect.bottom - minHeight)
+        } else {
+            selRect.bottom = maxOf(y, selRect.top + minHeight)
+        }
+    }
+
     override fun performClick(): Boolean {
         super.performClick()
         return true
@@ -266,15 +260,18 @@ class RegionSelectView(context: Context, attrs: AttributeSet? = null) : View(con
 
     private fun resolveMode(x: Float, y: Float): DragMode {
         if (!hasSelection) return DragMode.NEW
-        val corners = listOf(
-            DragMode.TOP_LEFT to (selRect.left to selRect.top),
-            DragMode.TOP_RIGHT to (selRect.right to selRect.top),
-            DragMode.BOTTOM_LEFT to (selRect.left to selRect.bottom),
-            DragMode.BOTTOM_RIGHT to (selRect.right to selRect.bottom),
-        )
-        for ((cornerMode, point) in corners) {
-            val distance = hypot((x - point.first).toDouble(), (y - point.second).toDouble())
-            if (distance <= touchRadius) return cornerMode
+        // 小选框的触摸范围可能重叠，优先调整离手指最近的角。
+        val left = x < selRect.centerX()
+        val top = y < selRect.centerY()
+        val cornerX = if (left) selRect.left else selRect.right
+        val cornerY = if (top) selRect.top else selRect.bottom
+        if (hypot(x - cornerX, y - cornerY) <= touchRadius) {
+            return when {
+                top && left -> DragMode.TOP_LEFT
+                top -> DragMode.TOP_RIGHT
+                left -> DragMode.BOTTOM_LEFT
+                else -> DragMode.BOTTOM_RIGHT
+            }
         }
         return if (selRect.contains(x, y)) DragMode.MOVE else DragMode.NEW
     }

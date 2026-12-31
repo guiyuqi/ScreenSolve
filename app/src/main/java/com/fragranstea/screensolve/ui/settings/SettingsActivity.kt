@@ -1,9 +1,11 @@
 package com.fragranstea.screensolve.ui.settings
 
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioButton
+import android.widget.ScrollView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
@@ -60,12 +62,6 @@ class SettingsActivity : AppCompatActivity() {
         thinkingSwitch = findViewById(R.id.swDeepThinking)
         promptInput = findViewById(R.id.etPrompt)
 
-        // lite 版本不含端侧 OCR（省 13MB），此时禁用该选项并说明原因，避免"选了却静默不生效"
-        if (!OcrRecognizer.available) {
-            ocrRadio.isEnabled = false
-            ocrRadio.text = getString(R.string.settings_channel_ocr_unavailable)
-        }
-
         findViewById<Button>(R.id.btnSaveSettings).setOnClickListener { save() }
         findViewById<Button>(R.id.btnResetPrompt).setOnClickListener {
             promptInput.setText(SettingsStore.DEFAULT_PROMPT)
@@ -78,18 +74,25 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         loadCurrentValues()
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_SHOW_CHANNEL, false)) {
+            val scroll = findViewById<ScrollView>(R.id.settingsScroll)
+            scroll.post { scroll.scrollTo(0, findViewById<View>(R.id.tvChannelTitle).top) }
+        }
     }
 
     private fun loadCurrentValues() {
         refreshKeyStatus()
-        if (settings.channel == SettingsStore.Channel.OCR && OcrRecognizer.available) {
+        // 覆盖安装 lite 后保留原来的纯文字选择。只有用户选中视觉直传并保存才允许发图。
+        val ocrSelected = settings.channel == SettingsStore.Channel.OCR
+        if (ocrSelected) {
             ocrRadio.isChecked = true
         } else {
             visionRadio.isChecked = true
-            // 从 full 版换到 lite 版时，把设置里残留的 OCR 通道纠正回视觉
-            if (settings.channel == SettingsStore.Channel.OCR) {
-                settings.channel = SettingsStore.Channel.VISION
-            }
+        }
+        if (!OcrRecognizer.available) {
+            ocrRadio.isEnabled = false
+            ocrRadio.setText(R.string.settings_channel_ocr_unavailable)
+            if (ocrSelected) findViewById<View>(R.id.tvOcrUnavailable).visibility = View.VISIBLE
         }
         if (settings.source == SettingsStore.Source.CAMERA) {
             sourceCameraRadio.isChecked = true
@@ -123,10 +126,23 @@ class SettingsActivity : AppCompatActivity() {
         val typedKey = apiKeyInput.text?.toString()?.trim().orEmpty()
         // 只在用户真的输入了新 Key 时才覆盖，避免"只改提示词却把 Key 清空"
         if (typedKey.isNotEmpty()) {
-            keyStore.save(typedKey)
+            if (typedKey.any { it !in '!'..'~' }) {
+                apiKeyInput.error = getString(R.string.error_invalid_key)
+                apiKeyInput.requestFocus()
+                return
+            }
+            try {
+                keyStore.save(typedKey)
+            } catch (_: Exception) {
+                Toast.makeText(this, R.string.settings_key_save_failed, Toast.LENGTH_LONG).show()
+                return
+            }
             apiKeyInput.setText("")
         }
-        settings.channel = if (ocrRadio.isChecked) SettingsStore.Channel.OCR else SettingsStore.Channel.VISION
+        when {
+            ocrRadio.isChecked -> settings.channel = SettingsStore.Channel.OCR
+            visionRadio.isChecked -> settings.channel = SettingsStore.Channel.VISION
+        }
 
         val source = if (sourceCameraRadio.isChecked) {
             SettingsStore.Source.CAMERA
@@ -165,5 +181,9 @@ class SettingsActivity : AppCompatActivity() {
         refreshKeyStatus()
         Toast.makeText(this, R.string.settings_saved, Toast.LENGTH_SHORT).show()
         finish()
+    }
+
+    companion object {
+        const val EXTRA_SHOW_CHANNEL = "show_channel"
     }
 }

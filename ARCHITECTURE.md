@@ -332,25 +332,22 @@ Content-Type: application/json
 - **提示词可自定义（你的要求）**：设置页给一个"自定义提示词"编辑框，默认内容即「给出答案 + 分步解析」，用户可改成"只给答案"、"讲得细一点"、"用初中生能听懂的话"等。
   **实现要点**：自定义文本只作为 system prompt 里的**风格指令段**拼接在固定骨架之后；骨架（JSON 输出格式、禁止编题、`question` 原文回显、字段定义）**不允许被用户覆盖**——否则用户随手一改就把结构化输出改坏，解析层直接崩。设置页要有"恢复默认"按钮。
 
-### 4.8 结果展示
+### 4.8 结果展示与追问
 
-- 结果卡片做成**可拖动、可缩放的悬浮窗**（`TYPE_APPLICATION_OVERLAY`，`FLAG_NOT_FOCUSABLE` 但要能滚动 → 需要精确的 flags 组合，滚动用 `NestedScrollView`）
-- 顶部固定：题干（可折叠）+ 复制答案按钮；中部滚动：步骤/解析；底部：追问输入框（点开才获取焦点，避免常驻抢占输入法）
-- 追问 = 把历史消息（含图片）继续追加进 `messages`，形成多轮（注意上下文增长与费用）
-- 关闭卡片 = 回到悬浮球态，`SessionState` 回 `Idle`
-- 历史记录：每次成功识别落库（题干 + 答案 + 时间 + 缩略图可选）。**默认不保存原图**（截图可能含隐私），设置里可开
+- 答案卡片使用可聚焦的 `TYPE_APPLICATION_OVERLAY` 窗口。顶部横条支持点击展开和拖动调高，中部内容可滚动，底部提供复制、关闭和追问。
+- 首次识题和追问都走 `SolveEngine.ask`。每次由 `SolveSession` 生成独立的消息数组，保留首轮、最近五对成功问答和本次追问。只有完整收到回答才提交本轮。
+- OCR 会话只持有题目文字。视觉会话在当前设置仍为视觉直传时带图，否则使用文字。卡片关闭后，迟到的回答可以保存到原记录，不再弹窗。
+- 历史预览和追问输入分别处理。`HistoryEntry.maySendImage` 要求原通道和当前设置都为视觉且没有 OCR 原文。旧记录缺少通道信息时固定走文字，原图继续供本地查看。
 
 ### 4.9 存储与安全
 
 | 数据 | 方案 | 说明 |
 |---|---|---|
-| API Key | **Android Keystore（AES-GCM）+ DataStore** | 见下方说明 |
-| 设置项 | `androidx.datastore:datastore-preferences:1.2.1` | 键值配置 |
-| 历史记录 | Room（或先用 JSON 文件，MVP 够用） | 含题干/答案/时间 |
-| 截图缓存 | 仅内存，进程退出即失 | 隐私优先 |
-
-> **关于 `EncryptedSharedPreferences` 的重要提醒**：你选的"本地加密存储"最直觉的实现是 `androidx.security:security-crypto:1.1.0` 的 `EncryptedSharedPreferences`，它确实已发到 1.1.0 稳定版，**但该库（JetSec）已被官方弃用**，社区已有[迁移指南](https://proandroiddev.com/goodbye-encryptedsharedpreferences-a-2026-migration-guide-4b819b4a537a)与[社区 fork](https://github.com/ed-george/encrypted-shared-preferences)。
-> 因此方案定为：**用 Android Keystore 生成/保管 AES 密钥，自己用 `Cipher`（AES/GCM/NoPadding）加密后存进 DataStore**。代码量约 60~80 行，无弃用风险。若你想更快出 MVP，用 `security-crypto:1.1.0` 也完全能跑，只是要有心理准备将来迁移。
+| API Key | Android Keystore + SharedPreferences | AES-GCM 加密后保存，调用接口时用于 HTTPS 请求头鉴权 |
+| 设置项 | SharedPreferences | 识题通道、来源、外观、深度思考与提示词 |
+| 历史记录 | `filesDir/history/index.json` | 最近 10 道题的通道、OCR 原文（如有）、题干、答案和追问，索引原子替换 |
+| 裁剪图 | `filesDir/history/<id>.jpg` | 本地预览，随记录淘汰或清空 |
+| 全屏截图或相机原片 | 仅内存 | 选区结束后释放引用 |
 
 ---
 
@@ -498,7 +495,7 @@ WSL 里没有 USB 直通、也没有 `/dev/kvm`（详见 `ENV_CHECK.md`），所
 | **M1 悬浮窗** ✅ **真机验证通过** | `OverlayService`（前台服务 + 常驻通知 + 通知栏"关闭"）、`FloatingBubbleView`（自绘悬浮球：拖动/松手吸边/点击）、`MainActivity`（权限引导 + 总开关）、位置记忆 | 其他应用上层稳定显示、切后台不消失、开关能彻底关掉（详见 §12） |
 | **M2 截图 + 选区** ✅ **真机验证通过** | `ProjectionSession`（一次授权、会话常驻、持续排空保留最新帧）、`ConsentActivity`（无界面授权中转） | 连续 3 次抓帧不再弹授权；滚动+静置 8 秒后抓帧与真实屏幕逐像素差异 2.7%（详见 §12） |
 | **M3 打通视觉识别** ✅ **真机验证通过** | `RegionSelectView`（拖框选区）、`ImagePipeline`（裁剪→缩放→JPEG→base64）、`SecureKeyStore`（Keystore AES-GCM 加密存 Key）、`SettingsActivity`（Key / 通道 / 深度思考 / 自定义提示词）、`DeepSeekClient`（HttpURLConnection）、`PromptBuilder` + `AnswerParser`、`AnswerCardOverlay`（题干回显/答案/解析/置信度/复制） | 真机跑通：拖框 → 识别 → 答案卡片；Key 错误/断网/余额不足都有可操作提示。**SSE 流式输出留到 M4**（当前是同步请求 + loading 卡片） |
-| **M4 通道切换 + 流式 + 历史** ✅ **全部完成** | ✅ ML Kit 中文 OCR（bundled，离线，不依赖 GMS）+ 设置页通道切换 + `SolveEngine.solveText` 文本通道；✅ SSE 流式输出（含 reasoning_content 实时思考）；✅ 历史记录（本地题目图 + 会话视图） | OCR 通道真机跑通：离线出字 → 文本交模型 → 模型如实指出 OCR 错字并降置信度 ✅；流式打字机 ✅ |
+| **M4 通道切换 + 流式 + 历史** ✅ **全部完成** | ✅ ML Kit 中文 OCR（bundled，离线，不依赖 GMS）+ 设置页通道切换 + `SolveSession.text` 文本通道；✅ SSE 流式输出（含 reasoning_content 实时思考）；✅ 历史记录（本地题目图 + 会话视图） | OCR 通道真机跑通：离线出字 → 文本交模型 → 模型如实指出 OCR 错字并降置信度 ✅；流式打字机 ✅ |
 | **M5 多轮追问** ✅ | 答案卡片内追问（保留上下文）、历史 → 会话视图续聊、追问入历史、追问独立指令（不重走题目/答案模板） | 追问回复可读；从历史能接着问 ✅ |
 | **M6 体验打磨** ✅ | 悬浮球双样式、选区改悬浮窗（不跳页）、拍照模式（应用内相机 + 不给相册留档）、外观三档（跟随系统/白天/夜间）、看图旋转、相机补光、公式行高与长公式收敛 | 见 HANDOVER §0 的 1.1.x 回归表 ✅ |
 

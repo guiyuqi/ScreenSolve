@@ -2,6 +2,7 @@ package com.fragranstea.screensolve.recognize
 
 import android.util.Log
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /**
@@ -24,17 +25,17 @@ object AnswerParser {
             try {
                 val obj = JSONObject(json)
                 return Answer(
-                    subject = obj.optString("subject"),
-                    question = obj.optString("question"),
-                    answer = obj.optString("answer").ifBlank { "（模型未给出答案）" },
+                    subject = obj.text("subject"),
+                    question = obj.text("question"),
+                    answer = obj.text("answer").ifBlank { "（模型未给出答案）" },
                     steps = obj.optJSONArray("steps").toStringList(),
-                    conclusion = obj.optString("conclusion"),
+                    conclusion = obj.text("conclusion"),
                     knowledgePoints = obj.optJSONArray("knowledge_points").toStringList(),
-                    confidence = obj.optDouble("confidence", 0.0).let { if (it.isNaN()) 0.0 else it },
+                    confidence = obj.optDouble("confidence", 0.0).takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0,
                     raw = text,
                 )
-            } catch (t: Throwable) {
-                Log.w(TAG, "JSON 解析失败，降级为纯文本: ${t.message}")
+            } catch (_: JSONException) {
+                Log.w(TAG, "JSON 解析失败，降级为纯文本")
             }
         }
         return fallback(text)
@@ -71,10 +72,13 @@ object AnswerParser {
         return body.substring(0, end + 1)
     }
 
+    // Android 的 optString 对显式 JSON null 会返回字面量 "null"。
+    private fun JSONObject.text(name: String) = if (isNull(name)) "" else optString(name)
+
     private fun JSONArray?.toStringList(): List<String> {
         if (this == null) return emptyList()
         return (0 until length()).mapNotNull { index ->
-            optString(index).takeIf { it.isNotBlank() }
+            (opt(index) as? String)?.takeIf { it.isNotBlank() }
         }
     }
 }

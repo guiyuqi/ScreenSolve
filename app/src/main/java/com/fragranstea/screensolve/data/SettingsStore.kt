@@ -1,12 +1,12 @@
 package com.fragranstea.screensolve.data
 
 import android.content.Context
+import androidx.core.content.edit
 
 /**
  * 非敏感设置项。
  *
- * 先用 SharedPreferences：目前只有三个键值，等历史记录/更多选项落地时再整体迁到 DataStore
- * （见 ARCHITECTURE.md §4.9）。密码类数据一律走 [SecureKeyStore]，不放这里。
+ * 配置保存在 SharedPreferences。API Key 由 [SecureKeyStore] 负责。
  */
 class SettingsStore(context: Context) {
 
@@ -18,11 +18,6 @@ class SettingsStore(context: Context) {
         OCR,
     }
 
-    /**
-     * 悬浮球外观。
-     * - DEFAULT：蓝底放大镜，56dp，一眼能找到
-     * - DOT：一个很小的白点（30dp），不挡内容、适合长期挂着
-     */
     /**
      * @param sizeDp 窗口尺寸（决定可点区域）
      * @param visualSizeDp 实际画出来的圆直径。
@@ -47,7 +42,7 @@ class SettingsStore(context: Context) {
         /** 截屏 + 框选（默认） */
         SCREEN,
 
-        /** 调系统相机拍一张，再框选 */
+        /** 使用应用内相机拍一张，再框选 */
         CAMERA,
     }
 
@@ -59,14 +54,14 @@ class SettingsStore(context: Context) {
             Channel.OCR.name -> Channel.OCR
             else -> Channel.VISION
         }
-        set(value) = prefs.edit().putString(KEY_CHANNEL, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_CHANNEL, value.name) }
 
     var bubbleStyle: BubbleStyle
         get() = when (prefs.getString(KEY_BUBBLE_STYLE, null)) {
             BubbleStyle.DOT.name -> BubbleStyle.DOT
             else -> BubbleStyle.DEFAULT
         }
-        set(value) = prefs.edit().putString(KEY_BUBBLE_STYLE, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_BUBBLE_STYLE, value.name) }
 
     var themeMode: ThemeMode
         get() = when (prefs.getString(KEY_THEME, null)) {
@@ -74,27 +69,27 @@ class SettingsStore(context: Context) {
             ThemeMode.DARK.name -> ThemeMode.DARK
             else -> ThemeMode.SYSTEM
         }
-        set(value) = prefs.edit().putString(KEY_THEME, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_THEME, value.name) }
 
     var source: Source
         get() = when (prefs.getString(KEY_SOURCE, null)) {
             Source.CAMERA.name -> Source.CAMERA
             else -> Source.SCREEN
         }
-        set(value) = prefs.edit().putString(KEY_SOURCE, value.name).apply()
+        set(value) = prefs.edit { putString(KEY_SOURCE, value.name) }
 
     /** 是否开启深度思考：更准但更慢。 */
     var deepThinking: Boolean
         get() = prefs.getBoolean(KEY_THINKING, false)
-        set(value) = prefs.edit().putBoolean(KEY_THINKING, value).apply()
+        set(value) = prefs.edit { putBoolean(KEY_THINKING, value) }
 
     /** 用户自定义的解题风格；空串表示用默认。 */
     var customPrompt: String
         get() = prefs.getString(KEY_PROMPT, DEFAULT_PROMPT).orEmpty()
-        set(value) = prefs.edit().putString(KEY_PROMPT, value.trim()).apply()
+        set(value) = prefs.edit { putString(KEY_PROMPT, value.trim()) }
 
     fun resetPrompt() {
-        prefs.edit().remove(KEY_PROMPT).apply()
+        prefs.edit { remove(KEY_PROMPT) }
     }
 
     /** 当前生效的模型名。视觉直传与 OCR 通道都用 flash（它同时支持图文）。 */

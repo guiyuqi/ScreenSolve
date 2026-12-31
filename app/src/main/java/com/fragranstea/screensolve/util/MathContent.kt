@@ -1,6 +1,7 @@
 package com.fragranstea.screensolve.util
 
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.view.View
 import android.view.ViewGroup
 import android.widget.HorizontalScrollView
@@ -48,7 +49,7 @@ object MathContent {
         if (text.isEmpty()) return
 
         val density = DisplayUtils.density(context)
-        val chunks = split(context, text, textSizePx, color, maxWidthPx)
+        val chunks = split(text, textSizePx, color, maxWidthPx)
 
         for (chunk in chunks) {
             when (chunk) {
@@ -83,35 +84,13 @@ object MathContent {
                     container.addView(view)
                 }
 
-                is Chunk.Formula -> {
-                    container.addView(
-                        formulaView(context, chunk.latex, textSizePx, color, maxWidthPx, style),
-                    )
-                }
+                is Chunk.Formula -> container.addView(formulaView(context, chunk.drawable, maxWidthPx))
             }
         }
     }
 
     /** 公式块：横向可滚动；只有真的超宽时才会滚动。 */
-    private fun formulaView(
-        context: Context,
-        latex: String,
-        textSizePx: Float,
-        color: Int,
-        maxWidthPx: Int,
-        style: (TextView) -> Unit,
-    ): View {
-        val drawable = MathTextRenderer.drawableNaturalSize(latex, textSizePx, color)
-        if (drawable == null) {
-            // 画不出来就退回源码文本，别让用户看到空白
-            return TextView(context).apply {
-                text = MathTextRenderer.readableFallback(latex)
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textSizePx)
-                setTextColor(color)
-                style(this)
-            }
-        }
-
+    private fun formulaView(context: Context, drawable: Drawable, maxWidthPx: Int): View {
         val bitmap = MathTextRenderer.toBitmap(drawable)
         val image = ImageView(context).apply {
             setImageBitmap(bitmap)
@@ -139,11 +118,10 @@ object MathContent {
 
     private sealed interface Chunk {
         data class Text(val markdown: String) : Chunk
-        data class Formula(val latex: String) : Chunk
+        data class Formula(val drawable: Drawable) : Chunk
     }
 
     private fun split(
-        context: Context,
         raw: String,
         textSizePx: Float,
         color: Int,
@@ -158,19 +136,20 @@ object MathContent {
         var found = false
 
         for (m in matches) {
-            // 按真实字号量一次自然宽度（公式数量很少，这个开销可以接受）
-            val width = MathTextRenderer.drawableNaturalSize(m.latex, textSizePx, color)?.intrinsicWidth ?: 0
+            // 长公式复用测量时的 Drawable。渲染失败的公式留在正文，统一回显 LaTeX 原文。
+            val drawable = MathTextRenderer.drawableNaturalSize(m.latex, textSizePx, color) ?: continue
+            val width = drawable.intrinsicWidth
             if (width <= limit) continue
 
             found = true
             if (MathTextRenderer.verboseLogging) {
                 android.util.Log.i(
                     "MathContent",
-                    "长公式改横滑: 宽=$width > 阈值=${limit.toInt()} latex=[${m.latex.take(80)}]",
+                    "长公式改横滑: 宽=$width > 阈值=${limit.toInt()}",
                 )
             }
             if (m.start > cursor) out.add(Chunk.Text(raw.substring(cursor, m.start)))
-            out.add(Chunk.Formula(m.latex))
+            out.add(Chunk.Formula(drawable))
             cursor = m.end
         }
 

@@ -1,9 +1,9 @@
 package com.fragranstea.screensolve.ui.history
 
 import android.graphics.BitmapFactory
-import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
@@ -24,15 +24,16 @@ import com.fragranstea.screensolve.data.HistoryStore
 import com.fragranstea.screensolve.data.HistoryTurn
 import com.fragranstea.screensolve.data.SecureKeyStore
 import com.fragranstea.screensolve.data.SettingsStore
-import com.fragranstea.screensolve.recognize.PromptBuilder
+import com.fragranstea.screensolve.recognize.SolveError
 import com.fragranstea.screensolve.recognize.SolveEngine
 import com.fragranstea.screensolve.recognize.SolveOutcome
 import com.fragranstea.screensolve.recognize.SolveSession
+import com.fragranstea.screensolve.ui.messageRes
 import com.fragranstea.screensolve.util.DisplayUtils
 import com.fragranstea.screensolve.util.ImagePreview
 import com.fragranstea.screensolve.util.MathContent
-import com.fragranstea.screensolve.util.MathTextRenderer
 import io.noties.markwon.Markwon
+import java.io.IOException
 
 /**
  * 一条历史记录的**会话视图**：题目图 + 首轮问答 + 后续追问，并且能接着问。
@@ -41,8 +42,7 @@ import io.noties.markwon.Markwon
  * 看当时框的是哪道题、再读一遍答案、接着问一句。弹窗三样都别扭
  * （看图会把弹窗顶掉，还没地方输入）。
  *
- * 继续追问的做法：历史里本来就存了本地题目图，用 [SolveEngine.newVisionSession] 重新开一个会话，
- * 再把历史里的问答回放进去，模型就能接上"这道题"的上下文。
+ * 追问恢复首轮输入与已成功的对话，预览图和模型输入分开处理。
  */
 class ConversationActivity : AppCompatActivity() {
 
@@ -57,12 +57,13 @@ class ConversationActivity : AppCompatActivity() {
     private lateinit var scroll: ScrollView
     private lateinit var input: EditText
     private lateinit var sendButton: Button
+    private lateinit var modeHint: TextView
     private var thinkingView: TextView? = null
 
     private var entry: HistoryEntry? = null
 
     /** 懒创建：只有真的追问了才需要它（要读 Key、建消息数组） */
-    private var session: SolveSession? = null
+    @Volatile private var session: SolveSession? = null
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -82,12 +83,32 @@ class ConversationActivity : AppCompatActivity() {
 
         setContentView(buildLayout())
         renderConversation()
+        savedInstanceState?.getString(DRAFT)?.let { input.setText(it) }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(DRAFT, input.text.toString())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val entry = entry ?: return
+        val hasImage = session?.hasImage ?: ((store.imageFile(entry)?.length() ?: 0L) > 0L)
+        modeHint.setText(
+            when {
+                hasImage && entry.maySendImage(settings.channel) -> R.string.conversation_with_image
+                entry.channel == null -> R.string.conversation_legacy
+                else -> R.string.conversation_text_only
+            },
+        )
     }
 
     private fun buildLayout(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(pageBg())
+            fitsSystemWindows = true
         }
 
         val bar = LinearLayout(this).apply {
@@ -113,7 +134,7 @@ class ConversationActivity : AppCompatActivity() {
         )
         bar.addView(
             Button(this).apply {
-                text = getString(R.string.answer_copy)
+                text = getString(R.string.conversation_copy_all)
                 setOnClickListener { copyAll() }
             },
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT),
@@ -128,6 +149,14 @@ class ConversationActivity : AppCompatActivity() {
             addView(content, ViewGroup.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        modeHint = TextView(this).apply {
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@ConversationActivity, R.color.text_muted))
+            setBackgroundColor(surface())
+            setPadding(dp(14), dp(8), dp(14), 0)
+        }
+        root.addView(modeHint, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val inputRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -172,6 +201,7 @@ class ConversationActivity : AppCompatActivity() {
             if (bitmap != null) {
                 val image = ImageView(this).apply {
                     setImageBitmap(bitmap)
+                    contentDescription = getString(R.string.history_view_image)
                     // 固定高度上限：题目图只是"当时框了哪道题"的凭证，
                     // 让它按原图比例铺满整屏会把下面的答案挤到很远的地方
                     scaleType = ImageView.ScaleType.FIT_CENTER
@@ -187,7 +217,7 @@ class ConversationActivity : AppCompatActivity() {
             }
         }
 
-        addSection(R.string.answer_label_question, entry.question)
+        addSection(R.string.answer_label_question, entry.question.ifBlank { entry.ocrText.orEmpty() })
         addSection(R.string.answer_label_answer, entry.answer, bold = true)
         entry.steps.forEachIndexed { index, step ->
             addSection(
@@ -202,7 +232,7 @@ class ConversationActivity : AppCompatActivity() {
         if (entry.turns.isNotEmpty()) {
             content.addView(
                 divider(),
-                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply {
                     topMargin = dp(14); bottomMargin = dp(6)
                 },
             )
@@ -336,82 +366,68 @@ class ConversationActivity : AppCompatActivity() {
         if (question.isEmpty()) return
         val entry = entry ?: return
 
-        val jpeg = store.imageFile(entry)?.readBytes()
-        if (jpeg == null || jpeg.isEmpty()) {
-            Toast.makeText(this, R.string.conversation_image_missing, Toast.LENGTH_LONG).show()
-            return
-        }
-
         input.setText("")
         setBusy(true)
+        val pendingIndex = content.childCount
         addBubble(question, fromUser = true)
         addThinking()
         scrollDown()
 
         Thread({
+            var lastPost = 0L
             val outcome = try {
-                val active = session ?: buildSession(jpeg, entry).also { session = it }
-                active.appendUserText(question + PromptBuilder.followUpInstruction())
-                engine.followUp(active.messages) { text ->
-                    // 思考过程只在视觉上留个动静，这里不做流式刷新（Activity 里没必要）
-                    runOnUiThread { thinkingView?.text = getString(R.string.answer_thinking, text.takeLast(60)) }
+                val active = session ?: SolveSession.restore(entry, settings.customPrompt, settings.channel) {
+                    try {
+                        store.imageFile(entry)?.readBytes()
+                    } catch (_: IOException) {
+                        null // 记录被淘汰或预览文件丢失时仍可用题干继续追问
+                    }
+                }.also { session = it }
+                engine.ask(active, question) { text ->
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastPost >= 150L) {
+                        lastPost = now
+                        val tail = text.takeLast(60)
+                        runOnUiThread { thinkingView?.text = getString(R.string.answer_thinking, tail) }
+                    }
                 }
-            } catch (t: Throwable) {
-                Log.e(TAG, "追问异常", t)
-                SolveOutcome.Failure(com.fragranstea.screensolve.recognize.SolveError.UNKNOWN, t.message)
+            } catch (e: Exception) {
+                Log.e(TAG, "追问异常：${e.javaClass.simpleName}")
+                SolveOutcome.Failure(SolveError.UNKNOWN)
             }
 
+            // 页面即使已经关闭，成功的回答也应该保存到原记录。
+            val reply = (outcome as? SolveOutcome.Success)?.answer?.toReplyText()
+            val updated = reply?.let { store.appendTurn(entry.id, question, it) }
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 setBusy(false)
                 thinkingView?.let { content.removeView(it) }
                 thinkingView = null
                 when (outcome) {
                     is SolveOutcome.Success -> {
-                        session?.appendAssistant(outcome.answer.raw)
-                        store.appendTurn(entry.id, question, outcome.answer.toPlainText())
-                        this@ConversationActivity.entry = store.entry(entry.id) ?: entry
-                        renderConversation()
+                        val answer = checkNotNull(reply)
+                        this@ConversationActivity.entry = updated ?: entry.copy(
+                            turns = entry.turns + HistoryTurn(question, answer, System.currentTimeMillis()),
+                        )
+                        if (updated == null) Toast.makeText(this, R.string.history_save_failed, Toast.LENGTH_LONG).show()
+                        addBubble(answer, fromUser = false)
                         scrollDown()
                     }
-
                     is SolveOutcome.Failure -> {
-                        Toast.makeText(
-                            this,
-                            getString(R.string.conversation_failed, outcome.error.name),
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        content.removeViewAt(pendingIndex)
+                        input.setText(question)
+                        input.setSelection(question.length)
+                        Toast.makeText(this, outcome.error.messageRes(), Toast.LENGTH_LONG).show()
                     }
                 }
             }
         }, "screensolve-history-followup").start()
     }
 
-    /**
-     * 用历史里的图 + 已有问答重建会话，让模型接上上下文。
-     * 首轮 assistant 用历史里存的答案文本（不是原始 JSON），足够对齐"在讲哪道题"。
-     */
-    private fun buildSession(jpeg: ByteArray, entry: HistoryEntry): SolveSession {
-        val rebuilt = engine.newVisionSession(jpeg)
-        rebuilt.appendAssistant(entry.toContextText())
-        entry.turns.forEach { turn ->
-            rebuilt.appendUserText(turn.question)
-            rebuilt.appendAssistant(turn.answer)
-        }
-        return rebuilt
-    }
-
-    private fun HistoryEntry.toContextText(): String = buildString {
-        if (question.isNotBlank()) appendLine("题目：$question")
-        appendLine("答案：$answer")
-        if (steps.isNotEmpty()) {
-            appendLine("解析：")
-            steps.forEachIndexed { index, step -> appendLine("${index + 1}. $step") }
-        }
-    }.trim()
-
     private fun addThinking() {
         thinkingView = TextView(this).apply {
-            text = getString(R.string.answer_state_loading)
+            text = getString(R.string.answer_follow_up_loading)
             textSize = 14f
             setTextColor(0xFF1F6FEB.toInt())
             setPadding(0, dp(8), 0, dp(8))
@@ -439,9 +455,7 @@ class ConversationActivity : AppCompatActivity() {
                 appendLine("A：${turn.answer}")
             }
         }
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("screensolve", text))
-        Toast.makeText(this, R.string.answer_copied, Toast.LENGTH_SHORT).show()
+        copyText(text)
     }
 
     private fun showFullImage() {
@@ -461,7 +475,7 @@ class ConversationActivity : AppCompatActivity() {
         /** 打开会话视图时传历史记录 id */
         const val EXTRA_ENTRY_ID = "entry_id"
 
-        /** 气泡配色：自己问的浅蓝靠右，模型答的白底靠左 */
+        private const val DRAFT = "draft"
 
         private const val TAG = "Conversation"
         private const val MATCH_PARENT = ViewGroup.LayoutParams.MATCH_PARENT

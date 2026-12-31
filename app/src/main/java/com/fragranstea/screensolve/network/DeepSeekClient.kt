@@ -1,8 +1,9 @@
 package com.fragranstea.screensolve.network
 
-import android.util.Log
 import com.fragranstea.screensolve.recognize.SolveError
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -11,53 +12,11 @@ import java.net.URL
 /**
  * DeepSeek Chat Completions 的最小客户端。
  *
- * 故意用 [HttpURLConnection] 而不是 OkHttp：M3 只需要一个同步 POST，
- * 而 OkHttp 5 的超时 API（java.time / kotlin.time Duration）存在版本差异，多一个依赖多一个坑。
- * 需要流式时再加，或者用同一个 InputStream 逐行读 SSE 也能实现。
+ * 使用 [HttpURLConnection]，逐行读取流式响应。
  */
 class DeepSeekClient {
 
     class ApiException(val error: SolveError, message: String) : Exception(message)
-
-    /**
-     * 发送请求并返回 `choices[0].message.content`。
-     *
-     * 阻塞调用，**必须在工作线程执行**。
-     */
-    fun chatCompletion(apiKey: String, body: JSONObject, readTimeoutMs: Int): String {
-        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = readTimeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiKey")
-        }
-
-        val payload = body.toString().toByteArray(Charsets.UTF_8)
-        try {
-            connection.setFixedLengthStreamingMode(payload.size)
-            connection.outputStream.use { it.write(payload) }
-
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                val detail = connection.errorStream?.bufferedReader()?.use { it.readText() }
-                throw ApiException(mapStatus(status), extractMessage(detail) ?: "HTTP $status")
-            }
-
-            val responseText = connection.inputStream.bufferedReader().use { it.readText() }
-            return extractContent(responseText)
-        } catch (e: SocketTimeoutException) {
-            throw ApiException(SolveError.TIMEOUT, e.message ?: "读取超时")
-        } catch (e: ApiException) {
-            throw e
-        } catch (e: IOException) {
-            throw ApiException(SolveError.NETWORK, e.message ?: "网络错误")
-        } finally {
-            connection.disconnect()
-        }
-    }
 
     /**
      * 发送流式请求（SSE），返回拼好的 `content` 全文。
@@ -74,7 +33,7 @@ class DeepSeekClient {
         body: JSONObject,
         readTimeoutMs: Int,
         onReasoning: (String) -> Unit = {},
-        onContent: (String) -> Unit = {},
+        onContent: ((String) -> Unit)? = null,
     ): String {
         val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -97,45 +56,9 @@ class DeepSeekClient {
                 throw ApiException(mapStatus(status), extractMessage(detail) ?: "HTTP $status")
             }
 
-            val content = StringBuilder()
-            val reasoning = StringBuilder()
-            connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                var line = reader.readLine()
-                while (line != null) {
-                    if (line.startsWith("data:")) {
-                        val payloadLine = line.removePrefix("data:").trim()
-                        if (payloadLine == "[DONE]") break
-                        if (payloadLine.isNotEmpty()) {
-                            runCatching {
-                                val delta = JSONObject(payloadLine)
-                                    .optJSONArray("choices")
-                                    ?.optJSONObject(0)
-                                    ?.optJSONObject("delta")
-                                // 注意：org.json 的 optString 遇到 JSON null 会返回字符串 "null"，
-                                // 流结束时 DeepSeek 会发 null，直接拼进去就会显示一大串 null
-                                val reasoningDelta = delta?.optString("reasoning_content")
-                                    .orEmpty().takeUnless { it == "null" }.orEmpty()
-                                if (reasoningDelta.isNotEmpty()) {
-                                    reasoning.append(reasoningDelta)
-                                    onReasoning(reasoning.toString())
-                                }
-                                val contentDelta = delta?.optString("content")
-                                    .orEmpty().takeUnless { it == "null" }.orEmpty()
-                                if (contentDelta.isNotEmpty()) {
-                                    content.append(contentDelta)
-                                    onContent(content.toString())
-                                }
-                            }.onFailure { Log.w(TAG, "解析流式分片失败: ${payloadLine.take(80)}", it) }
-                        }
-                    }
-                    line = reader.readLine()
-                }
+            return connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                readStream(reader, onReasoning, onContent)
             }
-
-            if (content.isBlank()) {
-                throw ApiException(SolveError.EMPTY_RESPONSE, "流式响应没有 content")
-            }
-            return content.toString()
         } catch (e: SocketTimeoutException) {
             throw ApiException(SolveError.TIMEOUT, e.message ?: "读取超时")
         } catch (e: ApiException) {
@@ -147,20 +70,71 @@ class DeepSeekClient {
         }
     }
 
-    private fun extractContent(responseText: String): String {
-        val root = try {
-            JSONObject(responseText)
-        } catch (t: Throwable) {
-            Log.w(TAG, "响应不是 JSON", t)
-            throw ApiException(SolveError.BAD_RESPONSE, "响应不是 JSON")
+    /** 只有正常结束的流才能进入答案解析和历史记录，避免把断流后的半截 JSON 当成正文。 */
+    internal fun readStream(
+        reader: BufferedReader,
+        onReasoning: (String) -> Unit = {},
+        onContent: ((String) -> Unit)? = null,
+    ): String {
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
+        var completed = false
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.startsWith("event:") && line.substringAfter(':').trim() == "error") {
+                throw ApiException(SolveError.BAD_RESPONSE, "服务端返回流式错误")
+            }
+            if (!line.startsWith("data:")) continue // 空行、心跳等
+            val payload = line.removePrefix("data:").trim()
+            if (payload.isEmpty()) continue
+            if (payload == "[DONE]") {
+                completed = true
+                break
+            }
+
+            val chunk = parseObject(payload)
+            if (!chunk.isNull("error")) throw ApiException(SolveError.BAD_RESPONSE, "服务端返回流式错误")
+            val choices = chunk.optJSONArray("choices")
+                ?: throw ApiException(SolveError.BAD_RESPONSE, "缺少 choices")
+            if (choices.length() == 0) continue // 仅含用量统计的分片
+            if (completed) throw ApiException(SolveError.BAD_RESPONSE, "回答结束后收到多余分片")
+            val choice = choices.optJSONObject(0)
+                ?: throw ApiException(SolveError.BAD_RESPONSE, "响应分片格式错误")
+            if (!choice.isNull("finish_reason")) {
+                if (choice.optString("finish_reason") != "stop") {
+                    throw ApiException(SolveError.BAD_RESPONSE, "模型未能完整生成回答")
+                }
+                completed = true
+            }
+            if (completed && choice.isNull("delta")) continue
+            val delta = choice.optJSONObject("delta")
+                ?: throw ApiException(SolveError.BAD_RESPONSE, "缺少 delta")
+            delta.optionalText("reasoning_content")?.let {
+                reasoning.append(it)
+                onReasoning(reasoning.toString())
+            }
+            delta.optionalText("content")?.let {
+                content.append(it)
+                onContent?.invoke(content.toString())
+            }
         }
-        val choices = root.optJSONArray("choices")
-            ?: throw ApiException(SolveError.BAD_RESPONSE, "缺少 choices")
-        if (choices.length() == 0) throw ApiException(SolveError.EMPTY_RESPONSE, "choices 为空")
-        val message = choices.optJSONObject(0)?.optJSONObject("message")
-        val content = message?.optString("content").orEmpty()
-        if (content.isBlank()) throw ApiException(SolveError.EMPTY_RESPONSE, "content 为空")
-        return content
+        if (!completed) throw ApiException(SolveError.BAD_RESPONSE, "回答传输中断，请重试")
+        if (content.isBlank()) throw ApiException(SolveError.EMPTY_RESPONSE, "流式响应没有 content")
+        return content.toString()
+    }
+
+    // Android 的 optString 会把 JSON null 变成 "null"。真正的字符串 "null" 则需要原样保留。
+    private fun JSONObject.optionalText(key: String): String? {
+        if (isNull(key)) return null
+        val text = opt(key) as? String ?: throw ApiException(SolveError.BAD_RESPONSE, "响应内容格式错误")
+        return text.ifEmpty { null }
+    }
+
+    private fun parseObject(text: String): JSONObject = try {
+        JSONObject(text)
+    } catch (_: JSONException) {
+        // JSONException 的消息可能包含完整响应，不能直接记录或展示。
+        throw ApiException(SolveError.BAD_RESPONSE, "响应不是 JSON")
     }
 
     private fun extractMessage(errorBody: String?): String? = try {
@@ -178,7 +152,6 @@ class DeepSeekClient {
     }
 
     private companion object {
-        const val TAG = "DeepSeekClient"
         const val ENDPOINT = "https://api.deepseek.com/chat/completions"
         const val CONNECT_TIMEOUT_MS = 15_000
     }
